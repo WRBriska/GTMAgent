@@ -1,0 +1,52 @@
+{
+  "accounts": [
+    {
+      "company": "Acme Rockets",
+      "domain": "acme-rockets.example",
+      "firmographics": {
+        "industry": "Aerospace manufacturing",
+        "employees": 900,
+        "annual_revenue_usd": 210000000,
+        "hq": "Huntsville, AL, USA",
+        "tech_stack": ["Oracle ERP", "Salesforce", "Snowflake"]
+      },
+      "signals": [
+        "Posted 3 open roles for 'Finance Systems Analyst' this month",
+        "Announced a second production line opening next year"
+      ],
+      "crm": {
+        "stage": "Open - working",
+        "owner": "Morgan Diaz (AE)",
+        "first_touch": "Outbound sequence reply",
+        "last_activity": "Intro call held 2 days ago",
+        "notes": "Controller is the champion. Supplier-invoice matching is done by hand across two plants."
+      },
+      "transcripts": [
+        {
+          "date": "2026-11-30",
+          "snippet": "Controller: We reconcile supplier invoices in spreadsheets and it takes four people a week every month-end. The CFO has asked for a fix before the new line opens in March. I can get you in front of her, but IT will want a security review first."
+        }
+      ]
+    },
+    {
+      "company": "Lumen Dental Group",
+      "domain": "lumendental.example",
+      "firmographics": {
+        "industry": "Dental services organization",
+        "employees": 320,
+        "annual_revenue_usd": 61000000,
+        "hq": "Denver, CO, USA",
+        "tech_stack": ["QuickBooks Enterprise", "Dentrix"]
+      },
+      "signals": ["Acquired four practices in the last two quarters"],
+      "crm": {
+        "stage": "Open - new",
+        "owner": "Unassigned",
+        "first_touch": "Content download",
+        "last_activity": "None recorded",
+        "notes": "No conversation yet."
+      },
+      "transcripts": []
+    }
+  ]
+}
