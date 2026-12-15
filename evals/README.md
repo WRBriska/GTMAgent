@@ -1,7 +1,48 @@
 # Evals
 
 Measurements of the agent against the live model. They are not part of the installed package:
-run them from a checkout of the repository.
+run them from a checkout of the repository. They call the API and cost money, so each command
+has a cheap way to try it first.
+
+## Status eval
+
+Does the agent reach the status a person expects, and does it give the same answer twice?
+
+```bash
+python -m evals.status_eval --name smoke --limit 3 --repeats 1   # three leads, once: a first check
+python -m evals.status_eval --name baseline                      # all 48 leads, 3 repeats each
+python -m evals.status_eval --name baseline --resume             # finish an interrupted run
+python -m evals.status_eval --report evals/results/status/baseline   # rebuild the report, no API calls
+```
+
+Each run goes through the real pipeline with the labeled leads' account records behind the
+[`AccountDataProvider`](../gtm_agent/tools.py) seam. By default a run stops before the outreach
+draft: that step cannot change the verdict and roughly doubles the cost. `--full` runs it too.
+
+A result directory under [`results/status/`](results/status) holds:
+
+| File | Contents |
+| --- | --- |
+| `REPORT.md` | The numbers, for reading. |
+| `summary.json` | The same numbers, for tools. |
+| `runs.jsonl` | One row per run: status, scores, the verdict after each discovery round, the agent's rationale, token usage, seconds. Written as each run finishes. |
+| `errors.jsonl` | Runs that failed before a verdict (refusal, truncation, API error). They are not scored as wrong answers, and `--resume` runs them again. |
+| `config.json` | Model, settings, dataset fingerprint, commit and package versions. `--resume` refuses to add rows produced under a different model, mode or dataset. |
+
+What the report measures:
+
+- **Status accuracy**: the share of runs with the expected status, per repeat and per category;
+  precision and recall for each status; a confusion matrix; and the share of leads whose
+  majority status over the repeats is the expected one, with a 95% Wilson interval. With 48
+  leads that interval is about 10 points either side, so smaller differences between two
+  results are noise.
+- **Status stability**: the share of leads that got the same status in every repeat.
+- **Score variance**: the standard deviation and the range of `fit_score` and `intent_score`
+  across each lead's repeats.
+
+Everything in the report is recomputed from `runs.jsonl` by [`metrics.py`](metrics.py). The
+harness itself is tested offline: a scripted model that always gives the labeled status has to
+score 100%, and one that always says `qualified` has to score the share of the largest class.
 
 ## The labeled leads
 
