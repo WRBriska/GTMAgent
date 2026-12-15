@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gtm-agent"
+description = "A LangGraph + Claude go-to-market agent: research, qualify, discover, recommend."
+readme = "README.md"
+requires-python = ">=3.10"
+dynamic = ["version"]
+dependencies = [
+    # 2.x moves requests to API version 2026-10-21. The agent has been run against the live API
+    # on 1.x only, so the cap stays until 2.x has had the same check.
+    "anthropic>=1.4,<2",
+    "langgraph>=1.2",
+    "pydantic>=2.7",
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+]
+
+[project.scripts]
+gtm-agent = "gtm_agent.cli:main"
+
+[tool.setuptools]
+packages = ["gtm_agent"]
+
+[tool.setuptools.dynamic]
+version = { attr = "gtm_agent.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "C4"]
+
+[tool.ruff.lint.per-file-ignores]
+# Long sample strings and expected-output literals read better unwrapped.
+"tests/*" = ["E501"]
+"gtm_agent/mock_data.py" = ["E501"]

@@ -1,0 +1,7 @@
+Ideal Customer Profile (ICP):
+- Manufacturers and distributors with 500 to 5,000 employees.
+- A finance or operations leader who owns the budget and has named the problem.
+- Supplier or customer invoicing spread across more than one ERP or plant.
+- A dated trigger: an acquisition, a new facility, an audit finding, or a system migration.
+Disqualifiers: fewer than 200 employees, a single-entity business on one ERP with no
+integration work, or no path to the budget owner.
