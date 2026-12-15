@@ -11,6 +11,7 @@ import pytest
 
 from gtm_agent import GTMAgentError, MockProvider, Settings, build_graph, resume_gtm_agent, run_gtm_agent
 from gtm_agent.errors import LeadValidationError, LLMOutputError, LLMRefusalError
+from gtm_agent.graph import NODE_NAMES
 from gtm_agent.prompts import ALREADY_REPORTED_LABEL, SECURITY_DIRECTIVE
 from gtm_agent.schemas import DiscoveryResult, Qualification, Recommendation, ResearchBrief
 from tests import fakes
@@ -352,6 +353,69 @@ def test_resuming_a_finished_run_returns_it_unchanged(make_graph) -> None:
 def test_resuming_an_unknown_thread_is_an_error(make_graph) -> None:
     with pytest.raises(GTMAgentError, match="No saved run"):
         resume_gtm_agent("never-ran", graph=make_graph())
+
+
+# ── Stopping early ───────────────────────────────────────────────────────────────────────────
+def test_stop_before_recommend_returns_the_verdict_without_drafting_outreach(make_graph) -> None:
+    llm = FakeLLM()
+    graph = make_graph(llm)
+
+    state = run_gtm_agent(NORTHWIND, graph=graph, stop_before=("recommend",))
+
+    assert llm.schemas() == [ResearchBrief, Qualification]
+    assert state["qualification"]["status"] == "qualified"
+    assert state["recommendation"] == {}
+    assert state["review"] == {}
+    assert list(graph.checkpointer.list(None)) == []  # a private run is still cleaned up
+
+
+def test_stop_before_still_runs_the_discovery_loop(make_graph) -> None:
+    llm = FakeLLM(
+        {
+            Qualification: [
+                fakes.qualification("needs_discovery", missing_info=["Budget?"]),
+                fakes.qualification(),
+            ],
+            DiscoveryResult: fakes.discovery(captured=[("Budget?", "Approved by the CFO.")]),
+        }
+    )
+
+    state = run_gtm_agent(NORTHWIND, graph=make_graph(llm), stop_before="recommend")
+
+    assert llm.schemas() == [ResearchBrief, Qualification, DiscoveryResult, Qualification]
+    assert state["qualification"]["status"] == "qualified"
+    assert state["discovery_rounds"] == 1
+
+
+def test_a_disqualified_lead_finishes_even_with_stop_before_recommend(make_graph) -> None:
+    graph = make_graph(FakeLLM({Qualification: fakes.qualification("disqualified", 5, 10)}))
+
+    state = run_gtm_agent(NORTHWIND, graph=graph, stop_before=("recommend",))
+
+    assert state["review"] == {"required": False, "reasons": []}  # the guard ran: nothing was left to stop at
+
+
+def test_a_stopped_run_can_be_finished_later(make_graph) -> None:
+    llm = FakeLLM()
+    graph = make_graph(llm)
+    run_gtm_agent(NORTHWIND, thread_id="verdict-first", graph=graph, stop_before=("recommend",))
+    assert graph.get_state(thread("verdict-first")).next == ("recommend",)
+
+    nodes: list[str] = []
+    state = resume_gtm_agent("verdict-first", graph=graph, on_update=lambda node, _update: nodes.append(node))
+
+    assert nodes == ["recommend", "guard"]
+    assert llm.schemas() == [ResearchBrief, Qualification, Recommendation]  # nothing ran twice
+    assert state["recommendation"]["priority"] == "high"
+
+
+def test_stop_before_rejects_a_node_that_does_not_exist(make_graph) -> None:
+    with pytest.raises(ValueError, match="no such node: outreach"):
+        run_gtm_agent(NORTHWIND, graph=make_graph(), stop_before=("outreach",))
+
+
+def test_node_names_match_the_graph(make_graph) -> None:
+    assert set(make_graph().nodes) - {"__start__"} == set(NODE_NAMES)
 
 
 # ── Wiring ───────────────────────────────────────────────────────────────────────────────────

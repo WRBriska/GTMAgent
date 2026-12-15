@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from langgraph.checkpoint.memory import MemorySaver
@@ -46,6 +46,8 @@ logger = logging.getLogger(__name__)
 # intake, research, qualify, then (discovery, qualify) per round, recommend, guard: 25 steps at
 # the largest allowed number of discovery rounds. LangGraph's default limit is exactly 25.
 RECURSION_LIMIT = 50
+
+NODE_NAMES = ("intake", "research", "qualify", "discovery", "recommend", "guard")
 
 UpdateCallback = Callable[[str, dict[str, Any]], None]
 """Called as ``on_update(node_name, update)`` each time a node finishes."""
@@ -143,11 +145,24 @@ def _plain(update: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _drive(
-    graph: Any, graph_input: Any, config: dict[str, Any], on_update: UpdateCallback | None
+    graph: Any,
+    graph_input: Any,
+    config: dict[str, Any],
+    on_update: UpdateCallback | None,
+    stop_before: Sequence[str] = (),
 ) -> GTMState:
-    """Run the graph to completion, reporting each node's update, and return the final state."""
+    """Run the graph until it ends or reaches a node in ``stop_before``, and return the state.
+
+    Each node's update is reported to ``on_update`` as it finishes.
+    """
     final: Any = None
-    for mode, chunk in graph.stream(graph_input, config, stream_mode=["updates", "values"]):
+    stream = graph.stream(
+        graph_input,
+        config,
+        stream_mode=["updates", "values"],
+        interrupt_before=list(stop_before) or None,
+    )
+    for mode, chunk in stream:
         if mode == "values":
             final = chunk
         elif on_update is not None:
@@ -163,11 +178,12 @@ def run_gtm_agent(
     thread_id: str | None = None,
     graph: Any | None = None,
     on_update: UpdateCallback | None = None,
+    stop_before: Sequence[str] = (),
     settings: Settings | None = None,
     provider: AccountDataProvider | None = None,
     llm: StructuredLLM | None = None,
 ) -> GTMState:
-    """Run a lead through the full pipeline and return the final state.
+    """Run a lead through the pipeline and return the final state.
 
     Args:
         lead: The lead to work, with at least a ``company`` or a ``domain``.
@@ -177,6 +193,10 @@ def run_gtm_agent(
             and its checkpoints are dropped when it ends.
         graph: A graph from :func:`build_graph`, to reuse across runs.
         on_update: Called as ``on_update(node, update)`` after each node, for progress output.
+        stop_before: Node names to stop in front of. ``("recommend",)`` gives the verdict
+            without paying for the outreach draft: the state comes back with its
+            ``qualification`` and an empty ``recommendation`` and ``review``. With a
+            ``thread_id``, :func:`resume_gtm_agent` runs the rest later.
         settings, provider, llm: Build a one-off graph with these, when ``graph`` is not given.
 
     Raises:
@@ -184,21 +204,28 @@ def run_gtm_agent(
         anthropic.APIError: The API call failed (authentication, rate limit, network).
     """
     graph = resolve_graph(graph, settings, provider, llm)
+    stop_before = (stop_before,) if isinstance(stop_before, str) else tuple(stop_before)
+    unknown = sorted(set(stop_before) - set(NODE_NAMES))
+    if unknown:
+        raise ValueError(
+            f"stop_before names no such node: {', '.join(unknown)}. Nodes: {', '.join(NODE_NAMES)}."
+        )
     # Anything that is not a mapping is passed through for intake to reject with a clear error.
     graph_input = {"lead": dict(lead) if isinstance(lead, Mapping) else lead}
     if thread_id is not None:
-        return _drive(graph, graph_input, _config(thread_id), on_update)
+        return _drive(graph, graph_input, _config(thread_id), on_update, stop_before)
 
     private_id = f"run-{uuid.uuid4().hex}"
     try:
-        return _drive(graph, graph_input, _config(private_id), on_update)
+        return _drive(graph, graph_input, _config(private_id), on_update, stop_before)
     finally:
         forget_thread(graph, private_id)
 
 
 def resume_gtm_agent(thread_id: str, *, graph: Any, on_update: UpdateCallback | None = None) -> GTMState:
-    """Continue a run that stopped on an error, starting at the node that failed.
+    """Continue a run that stopped early, from where it stopped.
 
+    That is the node that failed, for a run that raised, or the node named in ``stop_before``.
     Needs the same ``graph`` (or one built on the same durable checkpointer) and the
     ``thread_id`` the run was started with. A run that already finished is returned as is.
     """
