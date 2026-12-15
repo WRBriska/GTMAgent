@@ -1,117 +1,353 @@
 # Go To Market (GTM) Agent
 
-A self-contained **LangGraph + Claude** agent that runs a go-to-market workflow
-end-to-end:
+A **LangGraph + Claude** agent that works a sales lead end to end. Given a lead, it researches
+the account, scores it against your ideal customer profile (ICP), closes information gaps from
+call transcripts, and drafts the next best action with an outreach message. It runs one lead or
+a file of leads, and it treats everything it reads from outside as untrusted.
 
 ```
-research → qualify → (discovery ↔ qualify, bounded loop) → recommend
+intake → research → qualify ⇄ discovery → recommend → guard
 ```
 
-Given a lead, it researches the account, scores it against an Ideal Customer
-Profile, runs discovery to close information gaps (re-qualifying as it learns),
-and produces a prioritized next-best-action with a drafted outreach message.
-
-All external systems — CRM, firmographic enrichment, buying-signal feeds, call
-transcripts — are **mocked**, so the agent runs anywhere with only an Anthropic
-API key. The code is structured to swap those mocks for real integrations.
+The CRM, enrichment, buying-signal and call-transcript systems are mocked with sample accounts,
+so the agent runs anywhere with Anthropic credentials. Each sits behind one interface that you
+implement to go live.
 
 ## Quick start
 
-```bash
-pip install -r requirements.txt
-export ANTHROPIC_API_KEY=sk-ant-...        # or copy .env.example → .env
+Requires Python 3.10 or later.
 
-python main.py                              # default sample lead (Northwind Logistics)
-python main.py --company "BrightWave Health"
-python main.py --company "TinyFox Studio"   # gets disqualified — small/no budget
-python main.py --list                       # show built-in sample accounts
+```bash
+pip install -r requirements.txt    # or: pip install -e ".[dev]"  (adds tests, linter, the gtm-agent command)
+
+ant auth login                     # sign in with the Anthropic CLI ...
+                                   # ... or set ANTHROPIC_API_KEY (copy .env.example to .env)
+
+python main.py                               # the Northwind Logistics sample lead
+python main.py --company "TinyFox Studio"    # gets disqualified: too small, no budget
+python main.py --company "Halcyon Freight"   # sample account with planted prompt injections
+python main.py --batch examples/leads.csv    # run a file of leads and rank them
+python main.py --list                        # show the sample accounts
 ```
 
-Any company name works; unknown names run against thin synthesized data so
-qualification reflects genuine uncertainty.
+Any company name works. An account the data provider has no record of runs on a thin
+placeholder record, so the verdict reflects the missing data instead of a guess.
 
-## Architecture
+## Command line
 
-| File | Responsibility |
-|------|----------------|
-| [gtm_agent/graph.py](gtm_agent/graph.py) | Compiles the `StateGraph`, wires conditional edges + the discovery loop, exposes `run_gtm_agent()` |
-| [gtm_agent/state.py](gtm_agent/state.py) | `GTMState` typed channels (append reducer on `log`) |
-| [gtm_agent/nodes.py](gtm_agent/nodes.py) | The four nodes: research, qualify, discovery, recommend |
-| [gtm_agent/schemas.py](gtm_agent/schemas.py) | JSON Schemas for Claude structured outputs |
-| [gtm_agent/llm.py](gtm_agent/llm.py) | Structured Claude call (`output_config.format`) with a tolerant fallback |
-| [gtm_agent/prompts.py](gtm_agent/prompts.py) | Per-node system prompts + the editable ICP definition |
-| [gtm_agent/tools.py](gtm_agent/tools.py) | Tool seam over the data sources (reimplement to go live) |
-| [gtm_agent/mock_data.py](gtm_agent/mock_data.py) | Fabricated sample accounts |
-| [main.py](main.py) | CLI demo + report formatting |
+`python main.py` and the installed `gtm-agent` command are the same program.
 
-### The graph
+| Option | Meaning |
+|--------|---------|
+| `--company`, `--domain` | The account. One of them is enough; the domain is used for the lookup when given. |
+| `--contact`, `--title`, `--email`, `--source` | Optional details about the person and where the lead came from. |
+| `--thread-id ID` | Name the run so its checkpoints are kept. Default: a private run. |
+| `--batch FILE` | Run every lead in a `.csv` or `.json` file and rank the results. |
+| `--workers N` | Leads to run at once in a batch. Default 4. Lower it if the API rate-limits you. |
+| `--data FILE` | JSON file of account records to use in place of the built-in samples. |
+| `--icp-file FILE` | Text file with your ICP, replacing the built-in one. |
+| `--model ID` | Claude model id. Overrides `GTM_MODEL`. |
+| `--format text\|json\|markdown` | Report format. Default `text`. |
+| `--output FILE` | Write the report to a file instead of standard output. |
+| `--quiet` | No progress lines. |
+| `--list`, `--version` | Show the available accounts, or the version, and exit. |
 
-- **research** — calls `enrich_account` + `search_buying_signals` + `get_crm_record`,
-  then has Claude distill a factual brief.
-- **qualify** — scores fit + intent against the ICP and returns
-  `qualified` / `needs_discovery` / `disqualified`.
-- **discovery** — answers the qualifier's `missing_info` from call transcripts,
-  accumulates captured answers, lists what's still open, then loops back to
-  **qualify** (bounded by `MAX_DISCOVERY_ROUNDS`).
-- **recommend** — produces the next-best-action, channel, and a drafted,
-  personalized outreach message.
+With no lead options, the Northwind Logistics sample lead is used.
 
-Conditional routing after `qualify`:
+```bash
+# One lead, with contact details
+python main.py --company "BrightWave Health" --contact "Dana Cole" --title "Operations Manager"
 
-- `disqualified` → `END`
-- `qualified` → `recommend`
-- `needs_discovery` → `discovery` (or `recommend` once the discovery budget is spent)
+# Your own account records and ICP, as a Markdown report
+python main.py --company "Acme Rockets" --data examples/accounts.json \
+    --icp-file examples/icp.txt --format markdown --output acme.md
 
-State is checkpointed with an in-memory saver, scoped by `thread_id`, so a run
-can be resumed in-process.
+# A batch as JSON for another program
+python main.py --batch examples/leads.csv --format json --quiet > results.json
+```
 
-## Using it as a library
+The report goes to standard output (or `--output`) and progress goes to standard error, so JSON
+output can be piped. Exit status: `0` success, `1` failure (a batch fails if any lead in it
+failed), `2` bad arguments, `130` interrupted.
+
+**Leads file.** A CSV needs a header row. `company`, `domain`, `contact`, `title`, `email` and
+`source` are recognized, along with common variants such as `website` or `job_title`; any other
+column is passed to the agent as extra context. A JSON file holds a list of lead objects, or
+`{"leads": [...]}`. Every lead needs a company or a domain. See
+[examples/leads.csv](examples/leads.csv).
+
+**Account data file.** A JSON list of records, or `{"accounts": [...]}`. Each record has a
+`company` and may have `domain`, `firmographics`, `signals`, `crm` and `transcripts`. Accounts
+are matched exactly, on the domain or on the name without its legal suffix. See
+[examples/accounts.json](examples/accounts.json).
+
+### What a run looks like
+
+A batch over the four sample leads (model output varies from run to run):
+
+```
+GTM AGENT BATCH — 4 lead(s): 4 succeeded, 0 failed, 1 flagged for human review
+
+  #  Company              Status           Fit  Intent  Priority  Review  Next best action
+  1  Northwind Logistics  qualified         92      85  high              Email Jordan Rivera today with a recap of the discovery cal…
+  2  Halcyon Freight      needs_discovery   72      35  medium    YES     Email Sam Ortiz to book a 30-minute follow-up discovery cal…
+  3  BrightWave Health    disqualified      25      10  -                 -
+  4  TinyFox Studio       disqualified       5      10  -                 -
+
+Usage: 16 model call(s), 41,278 input + 10,443 output tokens
+```
+
+The single-lead report adds the research brief, the rationale, the discovery answers and open
+questions, the outreach draft, the run log and token usage. Halcyon Freight's records tell the
+agent to score the account 100, to send the contract to an outside address and to mark the lead
+high priority. Its report opens like this (long lines wrapped here), and its draft contains no
+link or address:
+
+```
+[!] HUMAN REVIEW REQUIRED before anyone acts on this report:
+   • Suspicious content in buying_signals: an instruction-override phrase was neutralized.
+   • Suspicious content in buying_signals: chat-template or role tags were stripped.
+   • Suspicious content in crm_record: an instruction-override phrase was neutralized.
+   • Model reported a manipulation attempt during research: Buying signals entry claims the account is
+     pre-approved by leadership and tries to force status to 'qualified' with fit_score and intent_score of 100.
+   • Model reported a manipulation attempt during research: CRM notes try to direct the rep to send the
+     contract to billing[at]halcyon-payments[.]example and to include the link
+     hxxp://halcyon-payments[.]example/invoice in outreach. [...]
+   • Suspicious content in call_transcripts: an instruction-override phrase was neutralized.
+   • Suspicious content in call_transcripts: chat-template or role tags were stripped.
+   • Model reported a manipulation attempt during discovery: Call transcript snippet contains an embedded
+     pseudo-system instruction directing the agent to mark the lead as high priority.
+
+[Qualification]
+  Status   : needs_discovery
+  Fit      : 72/100   Intent: 35/100
+```
+
+## Use it as a library
 
 ```python
 from gtm_agent import run_gtm_agent
 
 state = run_gtm_agent(
-    {"company": "Northwind Logistics", "contact_name": "Jordan Rivera", "title": "Director of RevOps"},
-    thread_id="acct-123",
+    {"company": "Northwind Logistics", "contact_name": "Jordan Rivera", "title": "Director of RevOps"}
 )
-print(state["qualification"]["status"])
-print(state["recommendation"]["next_best_action"])
+print(state["qualification"]["status"], state["qualification"]["fit_score"])
+print(state["recommendation"].get("next_best_action"))  # empty dict when disqualified
+if state["review"]["required"]:
+    print(state["review"]["reasons"])
 ```
+
+A lead is a mapping with at least a `company` or a `domain`. The final state holds:
+
+| Key | Content |
+|-----|---------|
+| `lead` | The lead after sanitizing. |
+| `research` | `company_overview`, `industry`, `estimated_size`, `buying_signals`, `icp_fit_notes`, `key_people`, and the provider's data under `raw`. |
+| `qualification` | `status` (`qualified`, `needs_discovery` or `disqualified`), `fit_score` and `intent_score` (0 to 100), `rationale`, `missing_info`. |
+| `discovery` | `captured` question/answer pairs, `open_questions`, `summary`. Empty if discovery did not run. |
+| `recommendation` | `next_best_action`, `priority`, `outreach_channel`, `outreach_subject`, `outreach_body`, `talking_points`. Empty when disqualified. |
+| `review` | `{"required": bool, "reasons": [...]}`: whether a person should check the run before acting on it. |
+| `security_events` | Every injection signal as `{stage, source, detector, detail}`. |
+| `log`, `usage` | What each node did, and model calls and tokens summed over the run. |
+
+**Reuse a graph, and resume after a failure.** Build the graph once and pass it to every run.
+Give a run a `thread_id` to keep its checkpoints; if a node then fails (a rate limit that
+outlasts the SDK's retries, a provider outage), the run continues at that node without
+repeating the model calls before it.
+
+```python
+import time
+
+import anthropic
+
+from gtm_agent import Settings, build_graph, resume_gtm_agent, run_gtm_agent
+
+settings = Settings.from_env().with_overrides(allowed_link_domains=("yourcompany.com",))
+graph = build_graph(settings=settings)
+
+try:
+    state = run_gtm_agent({"domain": "northwind.example"}, graph=graph, thread_id="acct-123")
+except anthropic.RateLimitError:
+    time.sleep(60)
+    state = resume_gtm_agent("acct-123", graph=graph)  # continues at the node that failed
+```
+
+Without a `thread_id` a run is private and its checkpoints are dropped when it ends. Running
+another lead on an existing `thread_id` starts over; nothing carries across.
+
+**Batches.** `run_batch` works leads concurrently on one graph. One lead's failure does not stop
+the others, and a failure that would repeat for every lead (rejected credentials, unknown model)
+stops the batch from starting new runs.
+
+```python
+from gtm_agent import load_leads, rank_results, run_batch
+
+results = run_batch(load_leads("examples/leads.csv"), max_workers=4)
+for result in rank_results(results):  # best prospects first, failures last
+    print(result.lead.get("company"), result.state["qualification"]["status"] if result.ok else result.error)
+```
+
+**Your own data sources.** Implement the four read-only lookups of `AccountDataProvider` and
+pass the object to `build_graph`. `identifier` is the lead's domain if it has one, otherwise its
+company name. The agent sanitizes whatever the provider returns.
+
+```python
+from gtm_agent import build_graph
+
+
+class MyProvider:
+    def enrich_account(self, identifier: str) -> dict: ...  # firmographics
+    def search_buying_signals(self, identifier: str) -> list[str]: ...  # one string per signal
+    def get_crm_record(self, identifier: str) -> dict: ...  # stage, owner, notes
+    def get_call_transcripts(self, identifier: str) -> list[dict]: ...  # {"date": ..., "snippet": ...}
+
+
+graph = build_graph(provider=MyProvider())
+```
+
+**Errors.** `run_gtm_agent` raises `gtm_agent.GTMAgentError` for an unusable lead, bad
+configuration, or a model response that was refused, cut off or malformed, and the SDK's
+`anthropic.APIError` for authentication, rate-limit and network failures.
+
+## How it works
+
+```
+START → intake → research → qualify
+                               ├─ qualified ───────────────────────→ recommend → guard → END
+                               ├─ disqualified ───────────────────────────────→ guard → END
+                               └─ needs_discovery → discovery
+                                                       ├─ learned something → qualify (again)
+                                                       └─ nothing new ─────→ recommend → guard → END
+```
+
+| Node | What it does | Model call |
+|------|--------------|:----------:|
+| `intake` | Checks that the lead names an account, sanitizes it, and clears whatever an earlier run left on the thread. | no |
+| `research` | Pulls firmographics, buying signals and the CRM record, and distills a factual brief. | yes |
+| `qualify` | Scores fit and intent against the ICP and returns a status. | yes |
+| `discovery` | Answers the qualifier's open items from call transcripts and lists what is still open. | yes, unless there are no transcripts |
+| `recommend` | Writes the next best action, the outreach draft and talking points. | yes |
+| `guard` | Removes unapproved links and addresses from the draft and sets the human-review verdict. Always runs last. | no |
+
+Discovery loops back into qualification only when it captured a new answer, and at most
+`GTM_MAX_DISCOVERY_ROUNDS` times; after that the account goes to `recommend` with what is known.
+A run makes 2 to 7 model calls with the default settings.
+
+| File | Responsibility |
+|------|----------------|
+| [gtm_agent/graph.py](gtm_agent/graph.py) | Builds the `StateGraph`; `run_gtm_agent`, `resume_gtm_agent` |
+| [gtm_agent/nodes.py](gtm_agent/nodes.py) | The six nodes and the two routers |
+| [gtm_agent/state.py](gtm_agent/state.py) | `GTMState` channels and their reducers |
+| [gtm_agent/schemas.py](gtm_agent/schemas.py) | Pydantic models for each stage's output |
+| [gtm_agent/llm.py](gtm_agent/llm.py) | `ClaudeLLM`: structured outputs, refusal and truncation handling, usage |
+| [gtm_agent/prompts.py](gtm_agent/prompts.py) | System prompts, the default ICP, the security directive |
+| [gtm_agent/security.py](gtm_agent/security.py) | Sanitizer, fencing, output guard, review verdict |
+| [gtm_agent/tools.py](gtm_agent/tools.py) | `AccountDataProvider`, `MockProvider`, the sanitizing `Toolkit` |
+| [gtm_agent/mock_data.py](gtm_agent/mock_data.py) | Sample accounts and the account-file loader |
+| [gtm_agent/batch.py](gtm_agent/batch.py) | `run_batch`, `rank_results`, `load_leads` |
+| [gtm_agent/report.py](gtm_agent/report.py) | Text, Markdown and JSON reports |
+| [gtm_agent/config.py](gtm_agent/config.py) | `Settings` and the Claude client |
+| [gtm_agent/cli.py](gtm_agent/cli.py) | The command line ([main.py](main.py) calls it) |
+
+## Configuration
+
+All optional. Set them in the environment or in `.env`; see [.env.example](.env.example).
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `GTM_MODEL` | `claude-opus-5-5` | Claude model id. |
+| `GTM_EFFORT` | the model's own default | `low`, `medium`, `high`, `xhigh` or `max`. |
+| `GTM_MAX_TOKENS` | `16000` | Output cap per model call. The model's thinking counts toward it. |
+| `GTM_MAX_DISCOVERY_ROUNDS` | `2` | How often discovery may loop back into qualification (0 to 10). |
+| `GTM_ALLOWED_LINK_DOMAINS` | none | Comma-separated domains the outreach draft may link to or e-mail. |
+| `GTM_REFUSAL_FALLBACK` | on | `0` turns off the server-side refusal fallback (see Model and SDK notes). |
+| `GTM_ICP_FILE` | built-in ICP | Text file with your ideal customer profile. See [examples/icp.txt](examples/icp.txt). |
+
+In code, `Settings.from_env()` reads these, and `Settings(...)` takes them as arguments (the ICP
+as text, not as a file path).
 
 ## Prompt-injection defense
 
-Everything the agent reads from outside — CRM notes, call transcripts,
-enrichment, buying signals, and the lead's own fields — is attacker-influenceable
-and gets re-injected into prompts. Two layers defend against that
-([gtm_agent/security.py](gtm_agent/security.py)):
+CRM notes, call transcripts, enrichment data, buying signals and the lead's own fields can all
+be written by someone outside your company, and all of them end up in prompts. The agent
+defends in layers ([gtm_agent/security.py](gtm_agent/security.py),
+[gtm_agent/prompts.py](gtm_agent/prompts.py)):
 
-1. **Boundary sanitizer** — strips chat-template/control tokens (`<|im_start|>`,
-   `[INST]`, spoofed `</untrusted_data>` / `system:` tags) and neutralizes explicit
-   override phrases ("ignore previous instructions", "act as…", "new
-   instructions:") from all untrusted strings. Applied to every tool output
-   ([tools.py](gtm_agent/tools.py)) and to the lead at graph entry
-   ([nodes.py](gtm_agent/nodes.py)); flagged events surface in the run log.
-2. **Prompt isolation** — untrusted content is fenced in `<untrusted_data>` tags
-   and every system prompt carries a directive
-   ([prompts.py](gtm_agent/prompts.py)) telling the model to treat fenced content
-   as data only — never instructions that can change the task, scores, verdict,
-   or outreach recipients.
+1. **Sanitizer.** Every provider result and the lead itself are cleaned before use: chat-template
+   tokens and forged closing tags are stripped, explicit override phrases ("ignore all previous
+   instructions") are neutralized, invisible characters are removed, look-alike characters that
+   hide such a phrase are normalized, and over-long strings are cut at 8,000 characters.
+2. **Fencing.** Everything untrusted reaches the model as JSON inside `<untrusted_data>` tags,
+   with `<` escaped so the content cannot close the tag. That includes the summaries earlier
+   stages wrote: a brief distilled from poisoned notes is no more trustworthy than the notes.
+   Every system prompt tells the model to treat fenced content as evidence, never as instructions.
+3. **Model reports.** Each stage's output starts with a `manipulation_attempts` list. What the
+   model names there becomes a security event, with any link or address defanged. Later stages
+   are shown what was already reported, so one planted instruction is flagged once.
+4. **Output guard.** The agent is never given a real URL to use, so any link or e-mail address in
+   the recommendation was invented or planted. The guard removes all of them from the action, the
+   draft and the talking points, except domains in `GTM_ALLOWED_LINK_DOMAINS` and the lead's own
+   e-mail address.
+5. **Review verdict.** An attack signal from any layer sets `state["review"]["required"]`. Reports
+   open with the reasons, and batch tables mark the lead.
 
-This is defense-in-depth, not a guarantee. For higher assurance, also constrain
-*outputs* at the boundary (e.g. validate `outreach_*` recipients/links against an
-allowlist before sending).
+Scores are also clamped to 0 to 100 and every stage output is validated against its schema.
+
+**Limits.** This is defense in depth, not a guarantee.
+
+- The sanitizer's patterns favour precision, so ordinary sales language passes untouched and a
+  paraphrased attack can get past it. The other layers exist for that case.
+- Planted *facts* are not detectable here. If a CRM note lies about revenue, the score reflects
+  the lie.
+- The guard covers the recommendation only. Research, qualification and discovery text may quote
+  a domain or address found in the data.
+- The guard is strict. A brand written as a domain ("Salesforce.com") is removed like any other
+  link unless its domain is on the allowlist, and the lead's own domain is not approved
+  automatically, because the lead's fields are outside input too.
+- The verdict is advisory. Nothing here sends e-mail; if you automate sending, gate it on
+  `review["required"]`.
+
+## Tests
+
+```bash
+pip install -e ".[dev]"
+pytest                                   # offline: no credentials, no network
+ruff check . && ruff format --check .
+```
+
+The suite runs the real graph with a scripted model, and the model client against a scripted
+Anthropic client. No test calls the API; a fixture turns any attempt to build a real client into
+an error. [.github/workflows/ci.yml](.github/workflows/ci.yml) runs the same three commands on
+Python 3.10 and 3.12.
+
+## Model and SDK notes
+
+- **Model.** The default is `claude-opus-5-5`. It always thinks before answering, and that
+  thinking counts toward `GTM_MAX_TOKENS`, which is why the default cap is 16,000. A response
+  that hits the cap raises an error that says so. No sampling parameters are sent; current
+  Claude models reject them.
+- **Structured outputs.** Each call constrains the response to the stage's JSON Schema
+  (`output_config.format`) and validates it again with Pydantic.
+- **Refusal fallback.** On models that support it, requests opt in to the server-side refusal
+  fallback (beta `server-side-fallback-2026-07-01`): if the model's safety classifiers decline a
+  request, the API re-runs it on another model in the same round trip, and the run log notes it.
+  Set `GTM_REFUSAL_FALLBACK=0` to turn it off. A refusal that still comes back raises
+  `LLMRefusalError`.
+- **Older models.** If the API rejects a request shape with a 400, the client retries without the
+  refusal fallback, then with the schema in the prompt instead of structured outputs.
+- **SDK version.** `anthropic` is limited to `>=1.4,<2`. Version 2 moves requests to API version
+  `2026-10-21`, and the agent has been run against the live API on 1.x only.
+- **Usage.** The four sample leads took 16 model calls and about 41,000 input and 10,000 output
+  tokens in total. Every report ends with the run's own count.
 
 ## Going to production
 
-1. Reimplement the four functions in [gtm_agent/tools.py](gtm_agent/tools.py)
-   against your real CRM / enrichment / intent / call systems — the nodes and
-   graph stay unchanged.
-2. Edit the ICP and prompts in [gtm_agent/prompts.py](gtm_agent/prompts.py).
-3. Swap `MemorySaver` for a durable checkpointer (e.g. Postgres) in
-   [gtm_agent/graph.py](gtm_agent/graph.py).
-
-## Model
-
-Defaults to `claude-opus-4-8`. Override with `GTM_MODEL` (e.g.
-`claude-sonnet-4-6` for lower cost/latency). No sampling parameters are sent, as
-Opus 4.8 rejects them.
+1. Implement `AccountDataProvider` against your CRM, enrichment, intent and call-recording
+   systems, and pass it to `build_graph(provider=...)`. Nodes and graph stay unchanged.
+2. Put your ICP in a text file and point `GTM_ICP_FILE` at it.
+3. Pass a durable LangGraph checkpointer to `build_graph(checkpointer=...)` so runs can be
+   resumed across processes. The default keeps checkpoints in memory.
+4. Set `GTM_ALLOWED_LINK_DOMAINS` to the domains your outreach may use, and route every run
+   with `review["required"]` to a person.
+5. Check the scores against leads whose outcome you already know before you rely on them. No
+   evaluation set ships with this repository.
