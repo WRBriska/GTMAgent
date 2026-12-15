@@ -1,4 +1,8 @@
-# Go To Market agent — runtime dependencies
-anthropic>=0.69.0
-langgraph>=0.2.50
-python-dotenv>=1.0.0
+# Go To Market agent — runtime dependencies (kept in step with pyproject.toml).
+# For development, install the package with its test and lint tools instead:
+#     pip install -e ".[dev]"
+# anthropic 2.x moves requests to API version 2026-10-21; run live on 1.x only so far.
+anthropic>=1.4,<2
+langgraph>=1.2
+pydantic>=2.7
+python-dotenv>=1.0

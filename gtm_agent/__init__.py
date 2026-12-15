@@ -1,20 +1,52 @@
 """
 Go To Market (GTM) Agent — a self-contained LangGraph + Claude agent.
 
-A four-stage go-to-market workflow built as a true LangGraph ``StateGraph``:
+A go-to-market workflow built as a LangGraph ``StateGraph``:
 
-    research → qualify → (discovery ↔ qualify loop) → recommend
+    intake → research → qualify → (discovery ↔ qualify loop) → recommend → guard
 
-It is self-contained: all external systems (CRM, firmographic enrichment,
-buying-signal feeds, call transcripts) are mocked in :mod:`gtm_agent.mock_data`,
-so the graph runs anywhere with only an ``ANTHROPIC_API_KEY``.
+Given a lead it researches the account, scores it against an ideal customer profile, closes
+information gaps from call transcripts, and drafts the next best action. Account data is
+untrusted input throughout: it is sanitized, fenced, and the drafted outreach is checked
+before a run is reported as safe to act on.
 
-The structure (typed state, checkpointer, structured LLM extraction, stage
-inference) is adapted from the reference Flask discovery agent, rewritten as a
-generic, vendor-neutral GTM agent.
+The external systems (CRM, firmographic enrichment, buying-signal feeds, call transcripts)
+are mocked in :mod:`gtm_agent.mock_data`, so the graph runs anywhere with Anthropic
+credentials. Implement :class:`AccountDataProvider` to connect real ones.
+
+Typical use::
+
+    from gtm_agent import run_gtm_agent
+
+    state = run_gtm_agent({"company": "Northwind Logistics", "contact_name": "Jordan Rivera"})
+    print(state["qualification"]["status"], state["review"]["required"])
 """
 
-from .graph import build_graph, run_gtm_agent
+from .batch import BatchResult, load_leads, rank_results, run_batch
+from .config import Settings
+from .errors import GTMAgentError
+from .graph import build_graph, resume_gtm_agent, run_gtm_agent
+from .llm import ClaudeLLM, LLMResult, StructuredLLM
 from .state import GTMState
+from .tools import AccountDataProvider, MockProvider
 
-__all__ = ["build_graph", "run_gtm_agent", "GTMState"]
+__version__ = "0.2.0"
+
+__all__ = [
+    "AccountDataProvider",
+    "BatchResult",
+    "ClaudeLLM",
+    "GTMAgentError",
+    "GTMState",
+    "LLMResult",
+    "MockProvider",
+    "Settings",
+    "StructuredLLM",
+    "__version__",
+    "build_graph",
+    "load_leads",
+    "rank_results",
+    "resume_gtm_agent",
+    "run_batch",
+    "run_gtm_agent",
+]
