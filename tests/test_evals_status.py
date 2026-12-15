@@ -17,9 +17,10 @@ import pytest
 
 from evals import status_eval
 from evals.dataset import Case, load_cases, provider_for, select
-from evals.status_eval import EvalError, classify_error, main, run_case, run_eval
+from evals.harness import EvalError, read_jsonl
+from evals.status_eval import main, run_case, run_eval
 from gtm_agent import Settings, build_graph
-from gtm_agent.errors import ConfigError, LLMOutputError, LLMRefusalError, LLMTruncatedError
+from gtm_agent.errors import LLMOutputError, LLMRefusalError
 from gtm_agent.schemas import DiscoveryResult, Qualification, Recommendation, ResearchBrief
 from tests import fakes
 from tests.fakes import FakeLLM
@@ -125,22 +126,6 @@ def test_a_run_without_a_verdict_is_an_error_not_a_wrong_answer(monkeypatch: pyt
 
 
 # ── Failures ─────────────────────────────────────────────────────────────────────────────────
-@pytest.mark.parametrize(
-    ("error", "expected"),
-    [
-        (LLMRefusalError("cyber"), "refusal"),
-        (LLMTruncatedError("cut off"), "truncated"),
-        (LLMOutputError("not JSON"), "bad_output"),
-        (fakes.api_error(anthropic.RateLimitError, 429), "rate_limit"),
-        (fakes.api_error(anthropic.InternalServerError, 500), "api_error"),
-        (ConfigError("no credentials"), "config"),
-        (RuntimeError("boom"), "harness_error"),
-    ],
-)
-def test_failures_are_classified(error: Exception, expected: str) -> None:
-    assert classify_error(error) == expected
-
-
 def test_a_failed_run_is_recorded_as_an_error_and_the_rest_are_scored() -> None:
     cases = select(CASES, ids=["q01", "q02", "d01"])
 
@@ -229,7 +214,7 @@ def test_the_command_writes_rows_a_summary_and_a_report(
     out = tmp_path / "smoke"
     assert status == 0
     assert _files(out) == {"runs.jsonl", "config.json", "summary.json", "REPORT.md"}
-    rows = status_eval.read_jsonl(out / "runs.jsonl")
+    rows = read_jsonl(out / "runs.jsonl")
     assert len(rows) == 6
 
     saved = json.loads((out / "summary.json").read_text(encoding="utf-8"))
@@ -263,7 +248,7 @@ def test_an_existing_result_is_not_overwritten(tmp_path: Path, scripted: dict[st
 
     assert main(arguments) == 2
     assert "already has results" in capsys.readouterr().err
-    assert len(status_eval.read_jsonl(tmp_path / "once" / "runs.jsonl")) == 1
+    assert len(read_jsonl(tmp_path / "once" / "runs.jsonl")) == 1
 
 
 def test_resume_runs_only_what_is_missing_and_retries_failures(
@@ -280,20 +265,20 @@ def test_resume_runs_only_what_is_missing_and_retries_failures(
     assert main(arguments) == 1  # one run failed
 
     out = tmp_path / "run"
-    assert len(status_eval.read_jsonl(out / "runs.jsonl")) == 1
-    assert [error["case_id"] for error in status_eval.read_jsonl(out / "errors.jsonl")] == ["q02-castellan"]
+    assert len(read_jsonl(out / "runs.jsonl")) == 1
+    assert [error["case_id"] for error in read_jsonl(out / "errors.jsonl")] == ["q02-castellan"]
     assert "Runs that failed before a verdict: 1." in (out / "REPORT.md").read_text(encoding="utf-8")
 
     scripted["llm"] = healthy = FakeLLM({Qualification: oracle(cases)})
     assert main([*arguments, "--resume"]) == 0
 
-    assert sorted(row["case_id"] for row in status_eval.read_jsonl(out / "runs.jsonl")) == [
+    assert sorted(row["case_id"] for row in read_jsonl(out / "runs.jsonl")) == [
         "q01-harborline",
         "q02-castellan",
     ]
     assert len(healthy.calls_for(Qualification)) == 1  # only the failed run was repeated
     # The earlier failure stays on file, and the report no longer counts it.
-    assert len(status_eval.read_jsonl(out / "errors.jsonl")) == 1
+    assert len(read_jsonl(out / "errors.jsonl")) == 1
     assert "Runs that failed before a verdict: 0." in (out / "REPORT.md").read_text(encoding="utf-8")
 
 
@@ -310,7 +295,7 @@ def test_resume_refuses_to_mix_rows_from_another_model(
 def test_report_recomputes_from_the_rows_on_disk(tmp_path: Path, scripted: dict[str, Any]) -> None:
     assert main(["--out", str(tmp_path), "--name", "run", "--only", "q01,d01", "--repeats", "1"]) == 0
     out = tmp_path / "run"
-    rows = status_eval.read_jsonl(out / "runs.jsonl")
+    rows = read_jsonl(out / "runs.jsonl")
     rows[0]["status"] = "needs_discovery"  # as if the agent had answered differently
     (out / "runs.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
     scripted["llm"] = None  # a report must not need a model
@@ -347,10 +332,3 @@ def test_bad_arguments_exit_with_a_message(
 ) -> None:
     assert main(["--out", str(tmp_path), *arguments]) == 2
     assert message in capsys.readouterr().err
-
-
-def test_without_credentials_the_live_client_is_not_built(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(status_eval.config, "has_credentials", lambda: False)
-
-    with pytest.raises(ConfigError, match="No Anthropic credentials"):
-        status_eval._make_llm(Settings())

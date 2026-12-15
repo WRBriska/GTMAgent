@@ -1,0 +1,253 @@
+"""Plumbing shared by the evals: parallel runs, result files, provenance and report tables.
+
+Nothing here knows what is being measured. The rules it enforces are the ones that keep a
+number trustworthy:
+
+* A run that fails is recorded as an error with a class, never as a score.
+* Results are written one row at a time, so an interrupted run loses nothing it paid for.
+* A failure that would repeat for every case stops new runs from starting.
+"""
+
+from __future__ import annotations
+
+import json
+import platform
+import subprocess
+import threading
+from collections.abc import Callable, Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+from typing import Any, TypeVar
+
+import anthropic
+
+import gtm_agent
+from gtm_agent import ClaudeLLM, Settings, StructuredLLM, config
+from gtm_agent.errors import (
+    ConfigError,
+    LLMOutputError,
+    LLMRefusalError,
+    LLMTruncatedError,
+    describe_error,
+)
+
+# More patient than the SDK's defaults: a set of parallel runs should ride out a rate limit
+# instead of losing the run.
+API_MAX_RETRIES = 5
+API_TIMEOUT_SECONDS = 180.0
+
+# Failures that would repeat for every case. The first one stops new runs from starting.
+FATAL_ERRORS = (
+    ConfigError,
+    anthropic.AuthenticationError,
+    anthropic.PermissionDeniedError,
+    anthropic.NotFoundError,
+)
+
+Job = TypeVar("Job")
+RowCallback = Callable[[dict[str, Any]], None]
+
+
+class EvalError(Exception):
+    """The eval cannot run, or a run came back without what the eval scores."""
+
+
+def make_llm(settings: Settings) -> StructuredLLM:
+    """The live model client the evals use."""
+    if not config.has_credentials():
+        raise ConfigError(config.NO_CREDENTIALS)
+    client = anthropic.Anthropic(max_retries=API_MAX_RETRIES, timeout=API_TIMEOUT_SECONDS)
+    return ClaudeLLM(settings, client=client)
+
+
+# ── Running ──────────────────────────────────────────────────────────────────────────────────
+def classify_error(exc: BaseException) -> str:
+    """Why a run produced no result, as a short class for ``errors.jsonl``."""
+    if isinstance(exc, LLMRefusalError):
+        return "refusal"
+    if isinstance(exc, LLMTruncatedError):
+        return "truncated"
+    if isinstance(exc, LLMOutputError):
+        return "bad_output"
+    if isinstance(exc, anthropic.APITimeoutError):
+        return "timeout"
+    if isinstance(exc, anthropic.RateLimitError):
+        return "rate_limit"
+    if isinstance(exc, anthropic.APIError):
+        return "api_error"
+    if isinstance(exc, ConfigError):
+        return "config"
+    return "harness_error"
+
+
+def run_jobs(
+    jobs: Sequence[Job],
+    run: Callable[[Job], dict[str, Any]],
+    *,
+    label: Callable[[Job], dict[str, Any]],
+    workers: int,
+    on_row: RowCallback | None = None,
+    on_error: RowCallback | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+    """Run every job on a thread pool. Returns ``(rows, errors, not_started)``.
+
+    ``run(job)`` returns the job's row or raises. A job that raises becomes an error record made
+    of ``label(job)`` plus ``error_class`` and ``error``. ``on_row`` and ``on_error`` are called
+    in the calling thread as each job finishes, so the caller can write results to disk one at
+    a time. After a failure in :data:`FATAL_ERRORS` no further job starts; those are counted in
+    ``not_started``.
+    """
+    if workers < 1:
+        raise ValueError("workers must be at least 1.")
+    stop = threading.Event()
+
+    def _attempt(job: Job) -> tuple[str, dict[str, Any]] | None:
+        if stop.is_set():
+            return None
+        try:
+            return "row", run(job)
+        except Exception as exc:  # one case's failure must not take the eval down
+            if isinstance(exc, FATAL_ERRORS):
+                stop.set()
+            return "error", {**label(job), "error_class": classify_error(exc), "error": describe_error(exc)}
+
+    rows: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    not_started = 0
+    pool = ThreadPoolExecutor(max_workers=min(workers, max(1, len(jobs))), thread_name_prefix="gtm-eval")
+    try:
+        futures = [pool.submit(_attempt, job) for job in jobs]
+        for future in as_completed(futures):
+            outcome = future.result()
+            if outcome is None:
+                not_started += 1
+                continue
+            kind, record = outcome
+            if kind == "row":
+                rows.append(record)
+                if on_row is not None:
+                    on_row(record)
+            else:
+                errors.append(record)
+                if on_error is not None:
+                    on_error(record)
+    except BaseException:
+        stop.set()
+        pool.shutdown(wait=False, cancel_futures=True)
+        raise
+    pool.shutdown(wait=True)
+    return rows, errors, not_started
+
+
+# ── Files ────────────────────────────────────────────────────────────────────────────────────
+def read_jsonl(path: Path) -> list[dict[str, Any]]:
+    """The records of a JSON-lines file; an absent file has none."""
+    if not path.exists():
+        return []
+    with path.open(encoding="utf-8") as handle:
+        return [json.loads(line) for line in handle if line.strip()]
+
+
+def append_jsonl(path: Path, record: dict[str, Any]) -> None:
+    with path.open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+def read_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def write_json(path: Path, payload: Any) -> None:
+    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+
+
+def write_text(path: Path, text: str) -> None:
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+# ── Provenance ───────────────────────────────────────────────────────────────────────────────
+def git_commit() -> str | None:
+    """The checked-out commit, with ``+changes`` when the tree is dirty; ``None`` outside git."""
+    root = Path(__file__).resolve().parent.parent
+    try:
+        head = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"], cwd=root, capture_output=True, text=True, timeout=10
+        )
+        dirty = subprocess.run(
+            ["git", "status", "--porcelain", "--untracked-files=no"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if head.returncode != 0:
+        return None
+    return head.stdout.strip() + ("+changes" if dirty.stdout.strip() else "")
+
+
+def _package_version(name: str) -> str | None:
+    try:
+        return version(name)
+    except PackageNotFoundError:
+        return None
+
+
+def describe_settings(settings: Settings) -> dict[str, Any]:
+    """The settings and code a result was produced with."""
+    return {
+        "model": settings.model,
+        "effort": settings.effort,
+        "max_tokens": settings.max_tokens,
+        "max_discovery_rounds": settings.max_discovery_rounds,
+        "refusal_fallback": settings.refusal_fallback,
+        "custom_icp": settings.icp is not None,
+        "commit": git_commit(),
+        "versions": {
+            "gtm_agent": gtm_agent.__version__,
+            "anthropic": _package_version("anthropic"),
+            "langgraph": _package_version("langgraph"),
+            "python": platform.python_version(),
+        },
+    }
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def timestamp_name() -> str:
+    return datetime.now().strftime("%Y%m%d-%H%M%S")
+
+
+def split_list(value: str | None) -> list[str]:
+    """A comma-separated command-line value as a list, blanks dropped."""
+    return [part.strip() for part in (value or "").split(",") if part.strip()]
+
+
+# ── Report formatting ────────────────────────────────────────────────────────────────────────
+def pct(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:.1%}"
+
+
+def num(value: float | None, digits: int = 1) -> str:
+    return "n/a" if value is None else f"{value:.{digits}f}"
+
+
+def fraction(tally: dict[str, Any]) -> str:
+    """``{"correct", "total", "rate"}`` as ``12/15 (80.0%)``."""
+    return f"{tally['correct']}/{tally['total']} ({pct(tally['rate'])})"
+
+
+def table(header: Sequence[str], rows: Iterable[Sequence[Any]], align: str = "") -> list[str]:
+    """A Markdown table as lines. ``align`` has one letter per column: ``l`` or ``r``."""
+    marks = [
+        ":--" if position >= len(align) or align[position] == "l" else "--:"
+        for position in range(len(header))
+    ]
+    lines = ["| " + " | ".join(header) + " |", "| " + " | ".join(marks) + " |"]
+    lines.extend("| " + " | ".join(str(cell) for cell in row) + " |" for row in rows)
+    return lines

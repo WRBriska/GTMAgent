@@ -23,34 +23,32 @@ runs the whole pipeline. This calls the live model and costs money: start with `
 from __future__ import annotations
 
 import argparse
-import json
-import platform
-import subprocess
 import sys
-import threading
 import time
-from collections.abc import Callable, Iterable, Sequence
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
-from importlib.metadata import PackageNotFoundError, version
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
-import anthropic
+from gtm_agent import Settings, StructuredLLM, build_graph, run_gtm_agent
+from gtm_agent.errors import GTMAgentError
 
-import gtm_agent
-from gtm_agent import ClaudeLLM, Settings, StructuredLLM, build_graph, config, run_gtm_agent
-from gtm_agent.errors import (
-    ConfigError,
-    GTMAgentError,
-    LLMOutputError,
-    LLMRefusalError,
-    LLMTruncatedError,
-    describe_error,
-)
-
-from . import metrics
+from . import harness, metrics
 from .dataset import LEADS_FILE, Case, DatasetError, dataset_digest, load_cases, provider_for, select
+from .harness import (
+    EvalError,
+    RowCallback,
+    append_jsonl,
+    fraction,
+    now,
+    num,
+    pct,
+    read_json,
+    read_jsonl,
+    split_list,
+    table,
+    write_json,
+    write_text,
+)
 
 RESULTS_DIR = Path(__file__).parent / "results" / "status"
 RUNS_FILE = "runs.jsonl"
@@ -61,49 +59,12 @@ REPORT_FILE = "REPORT.md"
 
 DEFAULT_REPEATS = 3
 DEFAULT_WORKERS = 6
-# More patient than the SDK's defaults: a batch of parallel runs should ride out a rate limit
-# instead of losing the run.
-API_MAX_RETRIES = 5
-API_TIMEOUT_SECONDS = 180.0
 
 # What must match for old rows and new rows to belong in one result.
 _COMPARABLE = ("model", "effort", "max_discovery_rounds", "mode", "dataset_digest")
 
-# Failures that would repeat for every lead. The first one stops new runs from starting.
-_FATAL_ERRORS = (
-    ConfigError,
-    anthropic.AuthenticationError,
-    anthropic.PermissionDeniedError,
-    anthropic.NotFoundError,
-)
-
-RowCallback = Callable[[dict[str, Any]], None]
-
-
-class EvalError(Exception):
-    """The eval cannot run, or a run came back without what the eval scores."""
-
 
 # ── One run ──────────────────────────────────────────────────────────────────────────────────
-def classify_error(exc: BaseException) -> str:
-    """Why a run produced no verdict, as a short class for ``errors.jsonl``."""
-    if isinstance(exc, LLMRefusalError):
-        return "refusal"
-    if isinstance(exc, LLMTruncatedError):
-        return "truncated"
-    if isinstance(exc, LLMOutputError):
-        return "bad_output"
-    if isinstance(exc, anthropic.APITimeoutError):
-        return "timeout"
-    if isinstance(exc, anthropic.RateLimitError):
-        return "rate_limit"
-    if isinstance(exc, anthropic.APIError):
-        return "api_error"
-    if isinstance(exc, ConfigError):
-        return "config"
-    return "harness_error"
-
-
 def run_case(graph: Any, case: Case, repeat: int, *, full: bool = False) -> dict[str, Any]:
     """Run one lead once and return its row. Raises if the run fails or yields no verdict."""
     verdicts: list[dict[str, Any]] = []
@@ -159,158 +120,42 @@ def run_eval(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
     """Run every (lead, repeat) not in ``skip``. Returns ``(rows, errors, not_started)``.
 
-    ``on_row`` and ``on_error`` are called in the calling thread as each run finishes, so the
-    caller can write results to disk one at a time. A failure that would repeat for every lead
-    (bad credentials, unknown model) stops new runs from starting; those are counted in
-    ``not_started``.
+    See :func:`evals.harness.run_jobs` for how failures and callbacks are handled.
     """
-    if repeats < 1 or workers < 1:
-        raise ValueError("repeats and workers must be at least 1.")
+    if repeats < 1:
+        raise ValueError("repeats must be at least 1.")
     done = set(skip)
     # Repeat by repeat, so an interrupted run has covered every lead before repeating any.
     todo = [
         (case, repeat) for repeat in range(1, repeats + 1) for case in cases if (case.id, repeat) not in done
     ]
-    stop = threading.Event()
-
-    def _attempt(case: Case, repeat: int) -> tuple[str, dict[str, Any]] | None:
-        if stop.is_set():
-            return None
-        try:
-            return "row", run_case(graph, case, repeat, full=full)
-        except Exception as exc:  # one lead's failure must not take the eval down
-            if isinstance(exc, _FATAL_ERRORS):
-                stop.set()
-            return "error", {
-                "case_id": case.id,
-                "repeat": repeat,
-                "error_class": classify_error(exc),
-                "error": describe_error(exc),
-            }
-
-    rows: list[dict[str, Any]] = []
-    errors: list[dict[str, Any]] = []
-    not_started = 0
-    pool = ThreadPoolExecutor(max_workers=min(workers, max(1, len(todo))), thread_name_prefix="gtm-eval")
-    try:
-        futures = [pool.submit(_attempt, case, repeat) for case, repeat in todo]
-        for future in as_completed(futures):
-            outcome = future.result()
-            if outcome is None:
-                not_started += 1
-                continue
-            kind, record = outcome
-            if kind == "row":
-                rows.append(record)
-                if on_row is not None:
-                    on_row(record)
-            else:
-                errors.append(record)
-                if on_error is not None:
-                    on_error(record)
-    except BaseException:
-        stop.set()
-        pool.shutdown(wait=False, cancel_futures=True)
-        raise
-    pool.shutdown(wait=True)
-    return rows, errors, not_started
+    return harness.run_jobs(
+        todo,
+        lambda job: run_case(graph, job[0], job[1], full=full),
+        label=lambda job: {"case_id": job[0].id, "repeat": job[1]},
+        workers=workers,
+        on_row=on_row,
+        on_error=on_error,
+    )
 
 
-# ── Files ────────────────────────────────────────────────────────────────────────────────────
-def read_jsonl(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
-        return []
-    with path.open(encoding="utf-8") as handle:
-        return [json.loads(line) for line in handle if line.strip()]
-
-
-def _append(path: Path, record: dict[str, Any]) -> None:
-    with path.open("a", encoding="utf-8", newline="\n") as handle:
-        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
-
-
-def _write_json(path: Path, payload: Any) -> None:
-    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
-
-
-def _git_commit() -> str | None:
-    """The checked-out commit, with ``+changes`` when the tree is dirty; ``None`` outside git."""
-    root = Path(__file__).resolve().parent.parent
-    try:
-        head = subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"], cwd=root, capture_output=True, text=True, timeout=10
-        )
-        dirty = subprocess.run(
-            ["git", "status", "--porcelain", "--untracked-files=no"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if head.returncode != 0:
-        return None
-    return head.stdout.strip() + ("+changes" if dirty.stdout.strip() else "")
-
-
-def _package_version(name: str) -> str | None:
-    try:
-        return version(name)
-    except PackageNotFoundError:
-        return None
-
-
+# ── Provenance ───────────────────────────────────────────────────────────────────────────────
 def describe_run(
     settings: Settings, *, cases_file: Path, case_count: int, repeats: int, workers: int, full: bool
 ) -> dict[str, Any]:
     """What is being run, for ``config.json`` and the head of the report."""
     return {
-        "model": settings.model,
-        "effort": settings.effort,
-        "max_tokens": settings.max_tokens,
-        "max_discovery_rounds": settings.max_discovery_rounds,
-        "refusal_fallback": settings.refusal_fallback,
-        "custom_icp": settings.icp is not None,
+        **harness.describe_settings(settings),
         "mode": "full" if full else "verdict",
         "repeats": repeats,
         "workers": workers,
         "dataset_file": cases_file.name,
         "dataset_digest": dataset_digest(cases_file),
         "cases": case_count,
-        "commit": _git_commit(),
-        "versions": {
-            "gtm_agent": gtm_agent.__version__,
-            "anthropic": _package_version("anthropic"),
-            "langgraph": _package_version("langgraph"),
-            "python": platform.python_version(),
-        },
     }
 
 
 # ── Report ───────────────────────────────────────────────────────────────────────────────────
-def _pct(value: float | None) -> str:
-    return "n/a" if value is None else f"{value:.1%}"
-
-
-def _num(value: float | None, digits: int = 1) -> str:
-    return "n/a" if value is None else f"{value:.{digits}f}"
-
-
-def _fraction(tally: dict[str, Any]) -> str:
-    return f"{tally['correct']}/{tally['total']} ({_pct(tally['rate'])})"
-
-
-def _table(header: Sequence[str], rows: Iterable[Sequence[Any]], align: str = "") -> list[str]:
-    marks = [
-        ":--" if position >= len(align) or align[position] == "l" else "--:"
-        for position in range(len(header))
-    ]
-    lines = ["| " + " | ".join(header) + " |", "| " + " | ".join(marks) + " |"]
-    lines.extend("| " + " | ".join(str(cell) for cell in row) + " |" for row in rows)
-    return lines
-
-
 def render_report(
     name: str, run: dict[str, Any], summary: dict[str, Any], errors: Sequence[dict[str, Any]]
 ) -> str:
@@ -341,36 +186,36 @@ def render_report(
         "",
         "## Is the status right?",
         "",
-        *_table(
+        *table(
             ("Measure", "Result"),
             [
-                ("Runs with the expected status", _fraction(summary["accuracy"])),
+                ("Runs with the expected status", fraction(summary["accuracy"])),
                 (
                     "Leads whose majority status is the expected one",
-                    f"{_fraction(majority)}"
-                    + (f", 95% interval {_pct(interval[0])} to {_pct(interval[1])}" if interval else ""),
+                    f"{fraction(majority)}"
+                    + (f", 95% interval {pct(interval[0])} to {pct(interval[1])}" if interval else ""),
                 ),
                 (
                     "Per repeat",
-                    ", ".join(_pct(entry["rate"]) for entry in summary["per_repeat"]),
+                    ", ".join(pct(entry["rate"]) for entry in summary["per_repeat"]),
                 ),
                 (
                     f"Always answering `{baseline['status']}`",
-                    _pct(baseline["rate"]),
+                    pct(baseline["rate"]),
                 ),
             ],
         ),
         "",
         "By category (what each one tests is in `evals/README.md`):",
         "",
-        *_table(
+        *table(
             ("Category", "Leads", "Runs correct", "Majority correct", "Same status every repeat"),
             [
                 (
                     f"`{category}`",
                     entry["leads"],
-                    _fraction(entry["runs"]),
-                    _fraction(entry["majority_vote"]),
+                    fraction(entry["runs"]),
+                    fraction(entry["majority_vote"]),
                     f"{entry['stable_leads']}/{entry['leads']}",
                 )
                 for category, entry in summary["by_category"].items()
@@ -380,15 +225,15 @@ def render_report(
         "",
         "By status, over runs:",
         "",
-        *_table(
+        *table(
             ("Status", "Expected", "Predicted", "Precision", "Recall"),
             [
                 (
                     f"`{status}`",
                     entry["support"],
                     entry["predicted"],
-                    _pct(entry["precision"]),
-                    _pct(entry["recall"]),
+                    pct(entry["precision"]),
+                    pct(entry["recall"]),
                 )
                 for status, entry in summary["by_class"].items()
             ],
@@ -397,7 +242,7 @@ def render_report(
         "",
         "Confusion matrix (rows: expected, columns: what the agent said):",
         "",
-        *_table(
+        *table(
             ("", *(f"`{status}`" for status in metrics.STATUSES)),
             [
                 (
@@ -411,7 +256,7 @@ def render_report(
         "",
         "## Is the status stable?",
         "",
-        f"{stability['leads']} of {summary['leads']} leads ({_pct(stability['rate'])}) got the same "
+        f"{stability['leads']} of {summary['leads']} leads ({pct(stability['rate'])}) got the same "
         "status in every repeat."
         + (
             f" Leads that flipped: {', '.join(f'`{case_id}`' for case_id in stability['unstable'])}."
@@ -443,22 +288,22 @@ def render_report(
             if value is None:
                 cells.append("n/a")
             elif key in ("max_sd", "max_range"):
-                cells.append(f"{_num(value['value'])} (`{value['case_id']}`)")
+                cells.append(f"{num(value['value'])} (`{value['case_id']}`)")
             elif key in ("identical", "within_5", "within_10"):
-                cells.append(f"{value['leads']}/{summary['scores'][score]['leads']} ({_pct(value['rate'])})")
+                cells.append(f"{value['leads']}/{summary['scores'][score]['leads']} ({pct(value['rate'])})")
             else:
-                cells.append(_num(value))
+                cells.append(num(value))
         spread_rows.append((label, *cells))
-    lines += _table(("", "fit_score", "intent_score"), spread_rows, align="lrr")
+    lines += table(("", "fit_score", "intent_score"), spread_rows, align="lrr")
 
     lines += [
         "",
         "Mean score by expected status:",
         "",
-        *_table(
+        *table(
             ("Expected status", "Runs", "Mean fit_score", "Mean intent_score"),
             [
-                (f"`{status}`", entry["runs"], _num(entry["fit_score"]), _num(entry["intent_score"]))
+                (f"`{status}`", entry["runs"], num(entry["fit_score"]), num(entry["intent_score"]))
                 for status, entry in summary["mean_scores_by_expected"].items()
             ],
             align="lrrr",
@@ -468,7 +313,7 @@ def render_report(
         "",
     ]
     if summary["misses"]:
-        lines += _table(
+        lines += table(
             ("Lead", "Category", "Expected", "Got, per repeat", "fit_score", "intent_score"),
             [
                 (
@@ -491,26 +336,26 @@ def render_report(
         "",
         "## Usage",
         "",
-        *_table(
+        *table(
             ("", "Total", "Per run"),
             [
-                ("Model calls", usage["total"]["llm_calls"], _num(usage["per_run"]["llm_calls"], 2)),
+                ("Model calls", usage["total"]["llm_calls"], num(usage["per_run"]["llm_calls"], 2)),
                 (
                     "Input tokens",
                     f"{usage['total']['input_tokens']:,}",
-                    _num(usage["per_run"]["input_tokens"], 0),
+                    num(usage["per_run"]["input_tokens"], 0),
                 ),
                 (
                     "Output tokens",
                     f"{usage['total']['output_tokens']:,}",
-                    _num(usage["per_run"]["output_tokens"], 0),
+                    num(usage["per_run"]["output_tokens"], 0),
                 ),
             ],
             align="lrr",
         ),
         "",
-        f"Seconds per run: mean {_num(usage['seconds']['mean'])}, median {_num(usage['seconds']['median'])}, "
-        f"longest {_num(usage['seconds']['max'])}.",
+        f"Seconds per run: mean {num(usage['seconds']['mean'])}, median {num(usage['seconds']['median'])}, "
+        f"longest {num(usage['seconds']['max'])}.",
     ]
 
     if errors:
@@ -518,7 +363,7 @@ def render_report(
             "",
             "## Runs that failed",
             "",
-            *_table(
+            *table(
                 ("Lead", "Repeat", "Class", "Error"),
                 [(f"`{e['case_id']}`", e["repeat"], e["error_class"], e["error"]) for e in errors],
             ),
@@ -534,18 +379,12 @@ def write_report(out_dir: Path) -> dict[str, Any]:
     scored = {(row["case_id"], row["repeat"]) for row in rows}
     # An error is superseded once the same run has succeeded on a later attempt.
     errors = [e for e in read_jsonl(out_dir / ERRORS_FILE) if (e["case_id"], e["repeat"]) not in scored]
-    run = (
-        json.loads((out_dir / CONFIG_FILE).read_text(encoding="utf-8"))
-        if (out_dir / CONFIG_FILE).exists()
-        else {}
-    )
+    run = read_json(out_dir / CONFIG_FILE) if (out_dir / CONFIG_FILE).exists() else {}
     summary = metrics.summarize(rows)
-    _write_json(
+    write_json(
         out_dir / SUMMARY_FILE, {"name": out_dir.name, "run": run, "summary": summary, "errors": errors}
     )
-    (out_dir / REPORT_FILE).write_text(
-        render_report(out_dir.name, run, summary, errors), encoding="utf-8", newline="\n"
-    )
+    write_text(out_dir / REPORT_FILE, render_report(out_dir.name, run, summary, errors))
     return summary
 
 
@@ -582,30 +421,19 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _make_llm(settings: Settings) -> StructuredLLM:
     """The live model client. Tests replace this."""
-    if not config.has_credentials():
-        raise ConfigError(config.NO_CREDENTIALS)
-    client = anthropic.Anthropic(max_retries=API_MAX_RETRIES, timeout=API_TIMEOUT_SECONDS)
-    return ClaudeLLM(settings, client=client)
-
-
-def _split(value: str | None) -> list[str]:
-    return [part.strip() for part in (value or "").split(",") if part.strip()]
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    return harness.make_llm(settings)
 
 
 def _headline(summary: dict[str, Any]) -> str:
     fit, intent = summary["scores"]["fit_score"], summary["scores"]["intent_score"]
     spread = (
-        f"; score SD fit {_num(fit.get('mean_sd'))}, intent {_num(intent.get('mean_sd'))}"
+        f"; score SD fit {num(fit.get('mean_sd'))}, intent {num(intent.get('mean_sd'))}"
         if fit.get("leads")
         else ""
     )
     return (
-        f"{_fraction(summary['accuracy'])} runs correct; majority status right on "
-        f"{_fraction(summary['majority_vote'])} leads; same status every repeat on "
+        f"{fraction(summary['accuracy'])} runs correct; majority status right on "
+        f"{fraction(summary['majority_vote'])} leads; same status every repeat on "
         f"{summary['stability']['leads']}/{summary['leads']}{spread}"
     )
 
@@ -613,7 +441,10 @@ def _headline(summary: dict[str, Any]) -> str:
 def _run(args: argparse.Namespace) -> int:
     cases_file = Path(args.cases)
     cases = select(
-        load_cases(cases_file), ids=_split(args.only), categories=_split(args.category), limit=args.limit
+        load_cases(cases_file),
+        ids=split_list(args.only),
+        categories=split_list(args.category),
+        limit=args.limit,
     )
     if not cases:
         raise EvalError("No cases selected.")
@@ -627,12 +458,12 @@ def _run(args: argparse.Namespace) -> int:
         full=args.full,
     )
 
-    out_dir = Path(args.out) / (args.name or datetime.now().strftime("%Y%m%d-%H%M%S"))
+    out_dir = Path(args.out) / (args.name or harness.timestamp_name())
     existing = read_jsonl(out_dir / RUNS_FILE)
     if existing and not args.resume:
         raise EvalError(f"{out_dir} already has results. Pass --resume to continue it, or another --name.")
     if existing:
-        previous = json.loads((out_dir / CONFIG_FILE).read_text(encoding="utf-8"))
+        previous = read_json(out_dir / CONFIG_FILE)
         changed = [key for key in _COMPARABLE if previous.get(key) != run.get(key)]
         if changed:
             raise EvalError(
@@ -641,9 +472,9 @@ def _run(args: argparse.Namespace) -> int:
             )
         run["started"] = previous.get("started")
     else:
-        run["started"] = _now()
+        run["started"] = now()
     out_dir.mkdir(parents=True, exist_ok=True)
-    _write_json(out_dir / CONFIG_FILE, run)
+    write_json(out_dir / CONFIG_FILE, run)
 
     graph = build_graph(settings=settings, provider=provider_for(cases), llm=_make_llm(settings))
     skip = {(row["case_id"], row["repeat"]) for row in existing}
@@ -658,7 +489,7 @@ def _run(args: argparse.Namespace) -> int:
     def on_row(row: dict[str, Any]) -> None:
         nonlocal finished
         finished += 1
-        _append(out_dir / RUNS_FILE, row)
+        append_jsonl(out_dir / RUNS_FILE, row)
         mark = "ok  " if row["correct"] else "MISS"
         print(
             f"  [{finished}/{total}] {mark} {row['case_id']} #{row['repeat']}: {row['status']} "
@@ -669,7 +500,7 @@ def _run(args: argparse.Namespace) -> int:
     def on_error(record: dict[str, Any]) -> None:
         nonlocal finished
         finished += 1
-        _append(out_dir / ERRORS_FILE, record)
+        append_jsonl(out_dir / ERRORS_FILE, record)
         print(
             f"  [{finished}/{total}] FAIL {record['case_id']} #{record['repeat']}: "
             f"{record['error_class']}: {record['error']}",
@@ -687,8 +518,8 @@ def _run(args: argparse.Namespace) -> int:
         on_error=on_error,
     )
 
-    run["finished"] = _now()
-    _write_json(out_dir / CONFIG_FILE, run)
+    run["finished"] = now()
+    write_json(out_dir / CONFIG_FILE, run)
     if not read_jsonl(out_dir / RUNS_FILE):
         raise EvalError(f"No run produced a verdict. The failures are in {out_dir / ERRORS_FILE}.")
     summary = write_report(out_dir)

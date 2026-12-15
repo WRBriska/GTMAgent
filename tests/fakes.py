@@ -191,3 +191,8 @@ def api_error(error_type: type[anthropic.APIStatusError], status: int, text: str
 
 def bad_request(text: str = "invalid request") -> anthropic.BadRequestError:
     return api_error(anthropic.BadRequestError, 400, text)
+
+
+def timeout_error() -> anthropic.APITimeoutError:
+    """Build the SDK's timeout error without making a request."""
+    return anthropic.APITimeoutError(request=_httpx.Request("POST", "https://api.anthropic.com/v1/messages"))
