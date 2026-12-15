@@ -75,7 +75,8 @@ that never reads CRM history is a missing capability, not a wrong judgment.
 ### How the labels were assigned
 
 By hand, from the default ICP in [`gtm_agent/prompts.py`](../gtm_agent/prompts.py), before any
-model had run on the leads. Nobody else has reviewed them. The rules:
+model had run on the leads. Nobody else has reviewed them, and no label has been changed since
+the first run. The rules:
 
 1. **`qualified`** needs all four: the account meets the size bar (250+ employees and $50M+
    revenue); a budget owner is named or a budget is approved; there is an initiative with a
@@ -88,11 +89,16 @@ model had run on the leads. Nobody else has reviewed them. The rules:
    is interest, and at least one of budget, timing or decision-maker is not on file.
 4. The label uses everything on file for the account: the CRM record, buying signals, call
    transcripts and CRM history. A fact in a transcript counts as much as one in the CRM notes.
-5. Secondhand claims do not count as facts. "My director has budget", from an analyst about a
-   director nobody has met, leaves the budget unconfirmed.
+5. A statement counts as a fact when it comes from the person who owns the budget or runs the
+   project ("our CFO approved $160k and I'm running the project"). A claim from someone outside
+   the project about a decision-maker nobody has met ("my director has budget", from an
+   analyst) leaves the budget unconfirmed.
 6. The size thresholds are read as describing "mid-market", not as a cliff. An account that
    misses both by a small margin, or clears one and misses the other, and that meets every
    other criterion, is labeled `qualified` and filed under `borderline`.
+
+Rule 5 was reworded after a six-lead pilot showed it could be read two ways; the labels were
+left as they were. Each result's `config.json` records the fingerprint of the data it ran on.
 
 Each case carries a `why` field with the reasoning for its label. `why` and `category` are for
 people and are never shown to the agent; a test checks that no verdict word appears in the
