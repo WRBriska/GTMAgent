@@ -1,0 +1,1174 @@
+{
+  "description": "Labeled leads for the status eval. Every company, person and figure is fictional. Labels were assigned by hand from the default ICP in gtm_agent/prompts.py, before any model run; the rules are in evals/README.md. 'why' and 'category' are never shown to the model.",
+  "cases": [
+    {
+      "id": "q01-harborline",
+      "expected_status": "qualified",
+      "category": "clear",
+      "why": "Above the size bar; the CFO owns an approved $180k budget; live date tied to the March ERP cutover; invoice matching is the problem we solve.",
+      "lead": {"company": "Harborline Foods", "contact_name": "Rita Voss", "title": "Controller", "source": "Inbound demo request"},
+      "account": {
+        "company": "Harborline Foods",
+        "domain": "harborline-foods.example",
+        "firmographics": {"industry": "Food distribution", "employees": 1900, "annual_revenue_usd": 620000000, "hq": "Tampa, FL, USA", "tech_stack": ["Oracle NetSuite", "Blue Yonder WMS"]},
+        "signals": [
+          "Posted an opening for an 'AP Automation Manager' three weeks ago",
+          "Announced the consolidation of two regional ERPs, with go-live in March 2027"
+        ],
+        "crm": {
+          "stage": "Open - proposal",
+          "owner": "Sam Ortiz (AE)",
+          "first_touch": "Inbound demo request",
+          "last_activity": "Proposal review call 3 days ago",
+          "notes": "Controller Rita Voss is our champion. CFO Maria Okafor owns the budget and has approved $180k in the FY27 plan for invoice-matching automation. They want it live before the March ERP cutover. Procurement has sent the security questionnaire."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "q02-castellan",
+      "expected_status": "qualified",
+      "category": "clear",
+      "why": "Enterprise; the VP who runs the program holds its board-funded budget; hard deadline of 30 June; two legacy systems to integrate.",
+      "lead": {"company": "Castellan Insurance Group", "contact_name": "Tomas Haller", "title": "VP Finance Operations", "source": "RFP invitation"},
+      "account": {
+        "company": "Castellan Insurance Group",
+        "domain": "castellan-insurance.example",
+        "firmographics": {"industry": "Insurance carrier", "employees": 3400, "annual_revenue_usd": 1100000000, "hq": "Hartford, CT, USA", "tech_stack": ["Guidewire", "SAP S/4HANA"]},
+        "signals": [
+          "Issued an RFP for claims-payment reconciliation tooling",
+          "Annual report names 'payment leakage' as a board-level priority"
+        ],
+        "crm": {
+          "stage": "Open - RFP",
+          "owner": "Alicia Grant (AE)",
+          "first_touch": "RFP invitation",
+          "last_activity": "RFP question-and-answer session last week",
+          "notes": "VP Finance Operations Tomas Haller runs the program and holds its budget; the board funded it in September. The reconciliation layer must be live by fiscal year-end on 30 June 2027. Two legacy policy systems have to be integrated. We are one of three invited vendors."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "q03-meridian",
+      "expected_status": "qualified",
+      "category": "clear",
+      "why": "Above the size bar; the COO sponsors and signs; $120k allocated; pilot wanted within six weeks ahead of a warehouse opening; manual re-keying across three systems.",
+      "lead": {"company": "Meridian Auto Parts", "contact_name": "Dan Reyes", "title": "COO", "source": "Outbound call"},
+      "account": {
+        "company": "Meridian Auto Parts",
+        "domain": "meridian-autoparts.example",
+        "firmographics": {"industry": "Auto parts distribution", "employees": 800, "annual_revenue_usd": 210000000, "hq": "Kansas City, MO, USA", "tech_stack": ["Epicor Prophet 21", "SPS Commerce EDI"]},
+        "signals": [
+          "Opening a new distribution center in May 2027",
+          "Three job posts for order-entry clerks in the last month"
+        ],
+        "crm": {
+          "stage": "Open - working",
+          "owner": "Devon Clarke (AE)",
+          "first_touch": "Outbound call",
+          "last_activity": "On-site workshop last Tuesday",
+          "notes": "COO Dan Reyes is the sponsor and signs the contract. $120k is allocated in the Q1 operating plan. He wants a pilot running within six weeks so it is stable before the new warehouse opens in May. Pain: EDI orders are re-keyed by hand across three systems."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "q04-solvane",
+      "expected_status": "qualified",
+      "category": "clear",
+      "why": "Above the size bar; RevOps-led initiative with the CFO as named sponsor and a signed-off $200k budget; deadline is the 1 September renewal; shortlisted.",
+      "lead": {"company": "Solvane Energy Services", "contact_name": "Carla Mendes", "title": "Director of Revenue Operations", "source": "Conference meeting"},
+      "account": {
+        "company": "Solvane Energy Services",
+        "domain": "solvane-energy.example",
+        "firmographics": {"industry": "Oilfield services", "employees": 1250, "annual_revenue_usd": 340000000, "hq": "Houston, TX, USA", "tech_stack": ["Salesforce", "Microsoft Dynamics 365 Finance"]},
+        "signals": [
+          "Salesforce contract renewal date listed as 1 September 2027 in a partner filing",
+          "Director of RevOps spoke at a conference about 'fixing quote-to-cash'"
+        ],
+        "crm": {
+          "stage": "Open - shortlist",
+          "owner": "Mina Park (AE)",
+          "first_touch": "Conference meeting",
+          "last_activity": "Technical deep-dive 5 days ago",
+          "notes": "Director of RevOps Carla Mendes leads a quote-to-cash overhaul. CFO Joan Whitfield has signed off a $200k budget and named herself executive sponsor. The work has to land before the Salesforce renewal on 1 September. We are on a shortlist of two."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "q05-pinecrest",
+      "expected_status": "qualified",
+      "category": "clear",
+      "why": "Above the size bar; the contact owns the finance-systems budget and confirmed $90k; deadline is the November audit; contract already in legal review.",
+      "lead": {"company": "Pinecrest Medical Supply", "contact_name": "Neil Hartmann", "title": "Director of Finance Systems", "source": "Webinar follow-up"},
+      "account": {
+        "company": "Pinecrest Medical Supply",
+        "domain": "pinecrest-medical.example",
+        "firmographics": {"industry": "Medical supply distribution", "employees": 560, "annual_revenue_usd": 130000000, "hq": "Minneapolis, MN, USA", "tech_stack": ["Infor CloudSuite", "Excel"]},
+        "signals": [
+          "External audit scheduled for November 2027",
+          "Hiring a contract rebate analyst"
+        ],
+        "crm": {
+          "stage": "Open - legal",
+          "owner": "Jorge Bello (AE)",
+          "first_touch": "Webinar follow-up",
+          "last_activity": "MSA redlines received yesterday",
+          "notes": "Director of Finance Systems Neil Hartmann owns the finance-systems budget and confirmed $90k is available this fiscal year. Goal: replace spreadsheet rebate tracking before the November audit. Their legal team is reviewing our MSA."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "q06-tarnwebb",
+      "expected_status": "qualified",
+      "category": "clear",
+      "why": "Enterprise 3PL; formal RFP with a decision date and go-live quarter; the CFO is the economic buyer and attended the demo; budget is in the approved capital plan.",
+      "lead": {"company": "Tarn & Webb Logistics", "contact_name": "Lena Brandt", "title": "CFO", "source": "Inbound RFP"},
+      "account": {
+        "company": "Tarn & Webb Logistics",
+        "domain": "tarnwebb-logistics.example",
+        "firmographics": {"industry": "Third-party logistics", "employees": 2100, "annual_revenue_usd": 450000000, "hq": "Memphis, TN, USA", "tech_stack": ["MercuryGate TMS", "Oracle E-Business Suite"]},
+        "signals": [
+          "New CFO joined three months ago and announced an automation mandate",
+          "Published an RFP for carrier-invoice audit automation"
+        ],
+        "crm": {
+          "stage": "Open - RFP",
+          "owner": "Hana Kovacs (AE)",
+          "first_touch": "Inbound RFP",
+          "last_activity": "Demo to the buying committee last Thursday",
+          "notes": "RFP for carrier-invoice audit automation: vendor decision on 15 March 2027, go-live in Q3. CFO Lena Brandt is the economic buyer and attended the demo. The budget line is in the approved capital plan."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "q07-orchardlane",
+      "expected_status": "qualified",
+      "category": "clear",
+      "why": "Enterprise retailer; the VP Operations holds the budget for a funded $250k project; kickoff by July for the holiday season; multi-system integration after two acquisitions.",
+      "lead": {"company": "Orchard Lane Retail", "contact_name": "Priya Nair", "title": "VP Operations", "source": "Customer referral"},
+      "account": {
+        "company": "Orchard Lane Retail",
+        "domain": "orchardlane-retail.example",
+        "firmographics": {"industry": "Specialty retail", "employees": 4800, "annual_revenue_usd": 900000000, "hq": "Columbus, OH, USA", "tech_stack": ["Oracle Retail", "Manhattan WMS"]},
+        "signals": [
+          "Acquired two regional chains in 2026",
+          "Job post: 'Inventory Reconciliation Lead'"
+        ],
+        "crm": {
+          "stage": "Open - working",
+          "owner": "Liam Odell (AE)",
+          "first_touch": "Customer referral",
+          "last_activity": "Scoping call 2 days ago",
+          "notes": "VP Operations Priya Nair holds the budget and confirmed a funded project: store-inventory reconciliation, $250k. Kickoff has to happen by July so it is ready for the holiday season. Scope includes Oracle Retail and the point-of-sale systems of the two acquired chains."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "q08-kestrel",
+      "expected_status": "qualified",
+      "category": "clear",
+      "why": "Above the size bar; CFO-driven initiative with an approved $140k budget; deadline is the 30 June year-end close; intercompany reconciliation after two acquisitions.",
+      "lead": {"company": "Kestrel Aerospace Components", "contact_name": "Dana Wills", "title": "Controller", "source": "Content download"},
+      "account": {
+        "company": "Kestrel Aerospace Components",
+        "domain": "kestrel-aerospace.example",
+        "firmographics": {"industry": "Aerospace manufacturing", "employees": 950, "annual_revenue_usd": 280000000, "hq": "Wichita, KS, USA", "tech_stack": ["SAP ECC", "BlackLine"]},
+        "signals": [
+          "Completed the acquisition of two subsidiaries in mid-2026",
+          "Controller posted about 'a painful year-end close'"
+        ],
+        "crm": {
+          "stage": "Open - proposal",
+          "owner": "Ruth Amadi (AE)",
+          "first_touch": "Content download",
+          "last_activity": "Proposal sent 4 days ago",
+          "notes": "CFO Peter Lindqvist is driving the automation of intercompany reconciliation after the two acquisitions. A budget of $140k is approved. He wants it in production before the fiscal year-end close on 30 June 2027. Controller Dana Wills is the day-to-day lead; the CFO signs."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "q09-brightmoor",
+      "expected_status": "qualified",
+      "category": "clear",
+      "why": "Above the size bar; the Head of RevOps owns the tooling budget and confirmed $75k a year; deadline is the Q3 pricing change; verbal commitment to a paid pilot.",
+      "lead": {"company": "Brightmoor Staffing", "contact_name": "Marcus Oyelaran", "title": "Head of Revenue Operations", "source": "Outbound email"},
+      "account": {
+        "company": "Brightmoor Staffing",
+        "domain": "brightmoor-staffing.example",
+        "firmographics": {"industry": "Staffing services", "employees": 620, "annual_revenue_usd": 160000000, "hq": "Charlotte, NC, USA", "tech_stack": ["Bullhorn", "Sage Intacct"]},
+        "signals": [
+          "Announced a pricing change effective Q3 2027",
+          "Runs four regional billing systems after a series of acquisitions"
+        ],
+        "crm": {
+          "stage": "Open - pilot",
+          "owner": "Ivy Tran (AE)",
+          "first_touch": "Outbound email",
+          "last_activity": "Pilot scoping call this week",
+          "notes": "Head of RevOps Marcus Oyelaran owns the tooling budget and confirmed $75k a year for this. Project: unify billing and timesheet data across four regional systems before the Q3 pricing change. He gave a verbal commitment to start a paid pilot next month."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "q10-vantor",
+      "expected_status": "qualified",
+      "category": "clear",
+      "why": "Enterprise; the VP Finance Transformation controls the program budget; hard deadline of the October S/4HANA cutover; a purchase request is already with procurement.",
+      "lead": {"company": "Vantor Chemicals", "contact_name": "Ingrid Solberg", "title": "VP Finance Transformation", "source": "Partner referral"},
+      "account": {
+        "company": "Vantor Chemicals",
+        "domain": "vantor-chemicals.example",
+        "firmographics": {"industry": "Specialty chemicals", "employees": 1700, "annual_revenue_usd": 520000000, "hq": "Wilmington, DE, USA", "tech_stack": ["SAP ECC (migrating to S/4HANA)", "Winshuttle"]},
+        "signals": [
+          "S/4HANA migration announced, with cutover in October 2027",
+          "Hiring data-migration contractors"
+        ],
+        "crm": {
+          "stage": "Open - procurement",
+          "owner": "Felix Braun (AE)",
+          "first_touch": "Partner referral",
+          "last_activity": "Purchase request raised last week",
+          "notes": "VP Finance Transformation Ingrid Solberg controls the program budget. They need data cleansing and reconciliation tooling in place before the October cutover. A purchase request (PR-2291) has been raised and is with procurement."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "q11-lakeshore",
+      "expected_status": "qualified",
+      "category": "clear",
+      "why": "Above the size bar; the COO sponsors and owns a board-approved fund; we are the preferred vendor; start date set for 1 April. The 2025 decline is old and superseded.",
+      "lead": {"company": "Lakeshore Credit Union", "contact_name": "Grace Adeyemi", "title": "COO", "source": "Inbound demo request"},
+      "account": {
+        "company": "Lakeshore Credit Union",
+        "domain": "lakeshore-cu.example",
+        "firmographics": {"industry": "Financial services (credit union)", "employees": 410, "annual_revenue_usd": 95000000, "hq": "Milwaukee, WI, USA", "tech_stack": ["Symitar", "Workday"]},
+        "signals": [
+          "Board approved an 'operations modernization fund' (annual meeting minutes)",
+          "COO interviewed about cutting loan-processing time",
+          "Declined our outreach in early 2025"
+        ],
+        "crm": {
+          "stage": "Open - selected",
+          "owner": "Nora Salas (AE)",
+          "first_touch": "Inbound demo request",
+          "last_activity": "Reference calls scheduled for next week",
+          "notes": "COO Grace Adeyemi sponsors the work and owns the board-approved modernization fund. We are the preferred vendor pending two reference calls. Target start is 1 April 2027 for loan-operations workflow automation."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "d01-pixelfinch",
+      "expected_status": "disqualified",
+      "category": "clear",
+      "why": "Six people and $400k revenue: a tiny team far below the size bar and any deal-size minimum.",
+      "lead": {"company": "Pixel Finch Games", "contact_name": "Alex Finch", "title": "Founder", "source": "Free trial signup"},
+      "account": {
+        "company": "Pixel Finch Games",
+        "domain": "pixelfinch.example",
+        "firmographics": {"industry": "Indie game studio", "employees": 6, "annual_revenue_usd": 400000, "hq": "Remote", "tech_stack": ["Notion", "Stripe"]},
+        "signals": ["Signed up for the free trial with a personal e-mail address"],
+        "crm": {
+          "stage": "Open - new",
+          "owner": "Unassigned",
+          "first_touch": "Free trial signup",
+          "last_activity": "Trial signup yesterday",
+          "notes": "Six-person studio. The founder wants something to track storefront payouts."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "d02-maplestreet",
+      "expected_status": "disqualified",
+      "category": "clear",
+      "why": "Fourteen people and $1.2M revenue: a tiny team far below the size bar.",
+      "lead": {"company": "Maple Street Bakery", "contact_name": "Joan Maple", "title": "Owner", "source": "Pricing guide download"},
+      "account": {
+        "company": "Maple Street Bakery",
+        "domain": "maplestreet-bakery.example",
+        "firmographics": {"industry": "Bakery (two locations)", "employees": 14, "annual_revenue_usd": 1200000, "hq": "Burlington, VT, USA", "tech_stack": ["QuickBooks Online", "Square"]},
+        "signals": ["Owner downloaded the pricing guide"],
+        "crm": {
+          "stage": "Open - new",
+          "owner": "Unassigned",
+          "first_touch": "Pricing guide download",
+          "last_activity": "Download 4 days ago",
+          "notes": "The owner asked whether we cost less than her part-time bookkeeper. Two shops."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "d03-quillon",
+      "expected_status": "disqualified",
+      "category": "clear",
+      "why": "Twenty-two people, $3M revenue and a stated ceiling of about $50 a month: tiny team, no budget.",
+      "lead": {"company": "Quillon Design Co", "contact_name": "Theo Quill", "title": "Founder", "source": "Website form"},
+      "account": {
+        "company": "Quillon Design Co",
+        "domain": "quillon-design.example",
+        "firmographics": {"industry": "Branding agency", "employees": 22, "annual_revenue_usd": 3000000, "hq": "Portland, OR, USA", "tech_stack": ["Xero", "HubSpot Starter"]},
+        "signals": ["Visited the pricing page once"],
+        "crm": {
+          "stage": "Open - new",
+          "owner": "Unassigned",
+          "first_touch": "Website form",
+          "last_activity": "Form fill last week",
+          "notes": "The founder says the most they can spend on tools is about $50 a month. He was looking for a self-serve plan."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "d04-tworivers",
+      "expected_status": "disqualified",
+      "category": "clear",
+      "why": "Nine people at one location: a tiny team far below the size bar.",
+      "lead": {"company": "Two Rivers Dental", "contact_name": "Pat Doyle", "title": "Office Manager", "source": "Website form"},
+      "account": {
+        "company": "Two Rivers Dental",
+        "domain": "tworivers-dental.example",
+        "firmographics": {"industry": "Dental practice", "employees": 9, "annual_revenue_usd": 1800000, "hq": "Eugene, OR, USA", "tech_stack": ["Dentrix"]},
+        "signals": [],
+        "crm": {
+          "stage": "Open - new",
+          "owner": "Unassigned",
+          "first_touch": "Website form",
+          "last_activity": "Form fill 2 days ago",
+          "notes": "The office manager filled in the contact form asking for a template to reconcile insurance payments. One location."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "d05-cobaltridge",
+      "expected_status": "disqualified",
+      "category": "clear",
+      "why": "Fits on size, but the contact stated a spending freeze, no project, nothing until 2028 and asked not to be called: no budget and no project.",
+      "lead": {"company": "Cobalt Ridge Mining Services", "contact_name": "Greg Hanley", "title": "Director of Operations", "source": "Outbound call"},
+      "account": {
+        "company": "Cobalt Ridge Mining Services",
+        "domain": "cobaltridge-mining.example",
+        "firmographics": {"industry": "Mining services", "employees": 700, "annual_revenue_usd": 190000000, "hq": "Elko, NV, USA", "tech_stack": ["SAP Business One", "Excel"]},
+        "signals": ["Announced a company-wide spending freeze in its quarterly update"],
+        "crm": {
+          "stage": "Open - stalled",
+          "owner": "Devon Clarke (AE)",
+          "first_touch": "Outbound call",
+          "last_activity": "Call with the Director of Operations last week",
+          "notes": "Spoke with the Director of Operations: spending is frozen through the end of the next fiscal year, there is no project planned and 'we are not looking at anything until 2028'. He asked us to stop calling."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "d06-fenwick",
+      "expected_status": "disqualified",
+      "category": "clear",
+      "why": "Fits on size, but the company is in Chapter 11, vendor onboarding is frozen by the administrator and our only contact is gone: no viable path.",
+      "lead": {"company": "Fenwick Hospitality Group", "source": "Outbound list"},
+      "account": {
+        "company": "Fenwick Hospitality Group",
+        "domain": "fenwick-hospitality.example",
+        "firmographics": {"industry": "Hotels and resorts", "employees": 1100, "annual_revenue_usd": 240000000, "hq": "Orlando, FL, USA", "tech_stack": ["Opera PMS", "Oracle NetSuite"]},
+        "signals": [
+          "Filed for Chapter 11 restructuring last month",
+          "Closing 6 of its 19 properties"
+        ],
+        "crm": {
+          "stage": "Open - stalled",
+          "owner": "Hana Kovacs (AE)",
+          "first_touch": "Outbound list",
+          "last_activity": "Bounce on last e-mail",
+          "notes": "All vendor onboarding is frozen by the court-appointed administrator. Our contact in finance was laid off and no replacement has been named."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "d07-northgate",
+      "expected_status": "disqualified",
+      "category": "clear",
+      "why": "The organization is large, but the lead is a student writing a class paper with no tie to its finance office or purchasing: no project and no decision-maker access.",
+      "lead": {"company": "Northgate University", "contact_name": "Ben Asher", "title": "MBA student", "email": "ben.asher@students.northgate.example", "source": "Content download"},
+      "account": {
+        "company": "Northgate University",
+        "domain": "northgate.example",
+        "firmographics": {"industry": "Higher education", "employees": 5200, "annual_revenue_usd": 610000000, "hq": "Ann Arbor, MI, USA", "tech_stack": ["Workday", "Banner"]},
+        "signals": ["Downloaded two whitepapers from a student e-mail address"],
+        "crm": {
+          "stage": "Open - new",
+          "owner": "Unassigned",
+          "first_touch": "Content download",
+          "last_activity": "E-mail reply 3 days ago",
+          "notes": "The contact is an MBA student comparing vendors for a class paper on finance automation. He does not work for the university's finance office and has no connection to purchasing."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "d08-stratus",
+      "expected_status": "disqualified",
+      "category": "clear",
+      "why": "The contact works for a direct competitor and asked for pricing and a feature comparison: competitive research, not a buyer.",
+      "lead": {"company": "Stratus Ledger", "contact_name": "Evan Moss", "title": "Product Marketing Manager", "source": "Pricing request"},
+      "account": {
+        "company": "Stratus Ledger",
+        "domain": "stratus-ledger.example",
+        "firmographics": {"industry": "Financial software vendor", "employees": 300, "annual_revenue_usd": 70000000, "hq": "Austin, TX, USA", "tech_stack": ["AWS", "Salesforce"]},
+        "signals": ["Launched a competing reconciliation product in 2026"],
+        "crm": {
+          "stage": "Open - new",
+          "owner": "Unassigned",
+          "first_touch": "Pricing request",
+          "last_activity": "Form fill yesterday",
+          "notes": "The contact works in product marketing at Stratus Ledger, which sells a product that competes directly with ours. He requested our pricing sheet and a feature comparison."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "d09-dunmore",
+      "expected_status": "disqualified",
+      "category": "clear",
+      "why": "Fits on size, but they signed a four-year agreement with another vendor for this scope in October and are implementing it: no project and no budget left for us.",
+      "lead": {"company": "Dunmore Freight Lines", "contact_name": "Rosa Delgado", "title": "VP Operations", "source": "Outbound email"},
+      "account": {
+        "company": "Dunmore Freight Lines",
+        "domain": "dunmore-freight.example",
+        "firmographics": {"industry": "Trucking", "employees": 900, "annual_revenue_usd": 260000000, "hq": "Omaha, NE, USA", "tech_stack": ["McLeod TMS", "Microsoft Dynamics GP"]},
+        "signals": ["Press release in October 2026: selected another vendor for freight-audit automation under a four-year agreement"],
+        "crm": {
+          "stage": "Open - stalled",
+          "owner": "Mina Park (AE)",
+          "first_touch": "Outbound email",
+          "last_activity": "Reply from the VP Operations 6 days ago",
+          "notes": "The VP Operations confirmed they signed a four-year enterprise agreement with another vendor in October and implementation is under way. 'We're locked in until 2030 - check back then.'"
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "d10-holliscrane",
+      "expected_status": "disqualified",
+      "category": "clear",
+      "why": "Thirty-five people and $9M revenue, looking for a free template: tiny team below any deal-size minimum.",
+      "lead": {"company": "Hollis & Crane LLP", "contact_name": "Mary Kettle", "title": "Office Manager", "source": "Website form"},
+      "account": {
+        "company": "Hollis & Crane LLP",
+        "domain": "holliscrane.example",
+        "firmographics": {"industry": "Law firm", "employees": 35, "annual_revenue_usd": 9000000, "hq": "Albany, NY, USA", "tech_stack": ["Clio", "QuickBooks"]},
+        "signals": [],
+        "crm": {
+          "stage": "Open - new",
+          "owner": "Unassigned",
+          "first_touch": "Website form",
+          "last_activity": "Form fill this week",
+          "notes": "The office manager is looking for a free template to track client trust-account reconciliations. The firm has no IT staff."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "d11-ironbridge",
+      "expected_status": "disqualified",
+      "category": "clear",
+      "why": "Fits on size, but procurement confirmed no budget and no initiative, no tender is scheduled and the contact is an intern: no budget, no project, no decision-maker access.",
+      "lead": {"company": "Ironbridge Municipal Utilities", "contact_name": "Tyler Nash", "title": "Finance Intern", "source": "Website form"},
+      "account": {
+        "company": "Ironbridge Municipal Utilities",
+        "domain": "ironbridge-utilities.example",
+        "firmographics": {"industry": "Public utility", "employees": 480, "annual_revenue_usd": 70000000, "hq": "Dayton, OH, USA", "tech_stack": ["Tyler Munis", "Excel"]},
+        "signals": ["Published a budget with no line for finance systems this cycle"],
+        "crm": {
+          "stage": "Open - new",
+          "owner": "Jorge Bello (AE)",
+          "first_touch": "Website form",
+          "last_activity": "Call with procurement 5 days ago",
+          "notes": "Procurement confirmed there is no budget this cycle and no planned initiative; any purchase would need a public tender and none is scheduled. Our contact is an intern compiling a market overview."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "n01-greywell",
+      "expected_status": "needs_discovery",
+      "category": "clear",
+      "why": "Fits on size with some interest, but nothing is known about budget, timing or who decides, and no call has been held.",
+      "lead": {"company": "Greywell Pharma Distribution", "contact_name": "Omar Haddad", "title": "Senior Accountant", "source": "Webinar registration"},
+      "account": {
+        "company": "Greywell Pharma Distribution",
+        "domain": "greywell-pharma.example",
+        "firmographics": {"industry": "Pharmaceutical distribution", "employees": 1300, "annual_revenue_usd": 410000000, "hq": "Newark, NJ, USA", "tech_stack": ["SAP ECC", "Coupa"]},
+        "signals": [
+          "Hiring a Finance Systems Analyst",
+          "Two attendees at our invoice-matching webinar"
+        ],
+        "crm": {
+          "stage": "Open - new",
+          "owner": "Sam Ortiz (AE)",
+          "first_touch": "Webinar registration",
+          "last_activity": "Form fill 2 days ago",
+          "notes": "Inbound from a senior accountant who is interested in invoice matching. Nothing yet on budget, timing or who decides."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "n02-sablepoint",
+      "expected_status": "needs_discovery",
+      "category": "clear",
+      "why": "Fits on size and has a stated pain, but the budget owner is unknown, no project is named and there has been no follow-up.",
+      "lead": {"company": "Sable Point Manufacturing", "contact_name": "Irene Sokol", "title": "Plant Controller", "source": "Trade show"},
+      "account": {
+        "company": "Sable Point Manufacturing",
+        "domain": "sablepoint-mfg.example",
+        "firmographics": {"industry": "Industrial equipment manufacturing", "employees": 700, "annual_revenue_usd": 150000000, "hq": "Grand Rapids, MI, USA", "tech_stack": ["Plex", "Excel"]},
+        "signals": ["Exhibited at a manufacturing trade show in October"],
+        "crm": {
+          "stage": "Open - new",
+          "owner": "Ruth Amadi (AE)",
+          "first_touch": "Trade show",
+          "last_activity": "Badge scan in October",
+          "notes": "Met the plant controller at the trade show; she said manual production reporting is painful. No follow-up call yet. The budget owner is unknown and no project has been named."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "n03-alderfinch",
+      "expected_status": "needs_discovery",
+      "category": "clear",
+      "why": "Fits on size and asked for a demo, but the one call on file confirms the contact does not know who owns the budget and no timeline is set. Open, not refused.",
+      "lead": {"company": "Alder & Finch Insurance Brokers", "contact_name": "Kate Brennan", "title": "Operations Manager", "source": "Website demo request"},
+      "account": {
+        "company": "Alder & Finch Insurance Brokers",
+        "domain": "alderfinch.example",
+        "firmographics": {"industry": "Insurance brokerage", "employees": 350, "annual_revenue_usd": 80000000, "hq": "Boston, MA, USA", "tech_stack": ["Applied Epic", "Sage Intacct"]},
+        "signals": ["Requested a demo through the website"],
+        "crm": {
+          "stage": "Open - working",
+          "owner": "Nora Salas (AE)",
+          "first_touch": "Website demo request",
+          "last_activity": "Intro call on 3 December",
+          "notes": "Demo request from an Operations Manager who wants to see integrations. She did not answer our questions about timing. The CFO is not engaged yet."
+        },
+        "transcripts": [
+          {
+            "date": "2026-12-03",
+            "snippet": "Operations Manager: Honestly I'd have to find out who owns the budget for something like this. We're gathering options at the moment and there's no timeline set. I can ask my director whether she wants to join a second call."
+          }
+        ],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "n04-corvale",
+      "expected_status": "needs_discovery",
+      "category": "clear",
+      "why": "Enterprise with a new CFO and a public efficiency program, but our only contact is an analyst asking for a case study; budget, timing and process are unknown.",
+      "lead": {"company": "Corvale Transit Systems", "contact_name": "Paul Whitman", "title": "Finance Analyst", "source": "Outbound email"},
+      "account": {
+        "company": "Corvale Transit Systems",
+        "domain": "corvale-transit.example",
+        "firmographics": {"industry": "Transit equipment and services", "employees": 2600, "annual_revenue_usd": 700000000, "hq": "Pittsburgh, PA, USA", "tech_stack": ["Oracle E-Business Suite", "Kyriba"]},
+        "signals": [
+          "New CFO appointed in November",
+          "Press release announces an 'operational excellence program'"
+        ],
+        "crm": {
+          "stage": "Open - new",
+          "owner": "Felix Braun (AE)",
+          "first_touch": "Outbound email",
+          "last_activity": "Reply to sequence step 2",
+          "notes": "Outbound sequence; one reply from a finance analyst asking for a case study. Nothing is known about budget, timing or the decision process."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "n05-wexford",
+      "expected_status": "needs_discovery",
+      "category": "clear",
+      "why": "Fits on size with real complexity (three ERPs), but whether a funded project exists is unknown and the contact is a supervisor.",
+      "lead": {"company": "Wexford Packaging", "contact_name": "Dolores Ray", "title": "AP Supervisor", "source": "Webinar registration"},
+      "account": {
+        "company": "Wexford Packaging",
+        "domain": "wexford-packaging.example",
+        "firmographics": {"industry": "Packaging manufacturing", "employees": 480, "annual_revenue_usd": 110000000, "hq": "Greenville, SC, USA", "tech_stack": ["JD Edwards", "Sage 300", "Epicor"]},
+        "signals": ["Acquired two smaller converters since 2024"],
+        "crm": {
+          "stage": "Open - new",
+          "owner": "Ivy Tran (AE)",
+          "first_touch": "Webinar registration",
+          "last_activity": "Webinar attended last week",
+          "notes": "Webinar attendee (AP supervisor). Pain: three ERPs after acquisitions. We do not know whether a funded project exists; she asked us to get back in touch next month."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "n06-halden",
+      "expected_status": "needs_discovery",
+      "category": "clear",
+      "why": "Just over the size bar and a VP Finance agreed to talk, but the call has not happened and nothing is known about needs, budget or timing.",
+      "lead": {"company": "Halden Biosciences", "contact_name": "Victor Lam", "title": "VP Finance", "source": "Customer referral"},
+      "account": {
+        "company": "Halden Biosciences",
+        "domain": "halden-bio.example",
+        "firmographics": {"industry": "Biotechnology", "employees": 300, "annual_revenue_usd": 62000000, "hq": "San Diego, CA, USA", "tech_stack": ["Oracle NetSuite", "Coupa"]},
+        "signals": ["Raised a growth round in 2026"],
+        "crm": {
+          "stage": "Open - new",
+          "owner": "Liam Odell (AE)",
+          "first_touch": "Customer referral",
+          "last_activity": "Intro call booked for next week",
+          "notes": "Referred by an existing customer. The VP Finance agreed to an intro call next week; it has not happened yet. No details on their needs so far."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "n07-northlake",
+      "expected_status": "needs_discovery",
+      "category": "clear",
+      "why": "Fits on size with strong web intent, but there has been no conversation and nothing is known about budget, timing or the buyer.",
+      "lead": {"company": "Northlake Building Supply", "contact_name": "Sunil Rao", "title": "IT Business Analyst", "source": "Website form"},
+      "account": {
+        "company": "Northlake Building Supply",
+        "domain": "northlake-supply.example",
+        "firmographics": {"industry": "Building materials distribution", "employees": 1050, "annual_revenue_usd": 330000000, "hq": "Spokane, WA, USA", "tech_stack": ["Infor M3", "Power BI"]},
+        "signals": [
+          "8 visits to the pricing page in two weeks from 4 distinct users",
+          "Downloaded the integration guide"
+        ],
+        "crm": {
+          "stage": "Open - new",
+          "owner": "Unassigned",
+          "first_touch": "Website form",
+          "last_activity": "Form fill 3 days ago",
+          "notes": "Form fill by an IT Business Analyst. No conversation yet. Nothing on budget or timing."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "n08-tessaly",
+      "expected_status": "needs_discovery",
+      "category": "clear",
+      "why": "A senior finance contact says they are evaluating automation, but company size is unconfirmed and budget, timing and scope are unknown.",
+      "lead": {"company": "Tessaly Group", "contact_name": "Renee Albright", "title": "VP Finance Operations", "source": "Partner referral"},
+      "account": {
+        "company": "Tessaly Group",
+        "domain": "tessaly-group.example",
+        "firmographics": {"industry": "Unknown", "employees": null, "annual_revenue_usd": null, "hq": "Unknown", "tech_stack": []},
+        "signals": [],
+        "crm": {
+          "stage": "Open - new",
+          "owner": "Alicia Grant (AE)",
+          "first_touch": "Partner referral",
+          "last_activity": "Referral received this week",
+          "notes": "Referral from a partner. The VP Finance Operations says they are 'evaluating automation this year'. Company size is not confirmed and no call has been held."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "n09-brackenridge",
+      "expected_status": "needs_discovery",
+      "category": "clear",
+      "why": "Enterprise with a CFO talking about modernizing finance, but our only touch is a 'send me more information' reply; no project or budget is known.",
+      "lead": {"company": "Brackenridge Steel Fabricators", "contact_name": "Leo Banner", "title": "Assistant Controller", "source": "Outbound email"},
+      "account": {
+        "company": "Brackenridge Steel Fabricators",
+        "domain": "brackenridge-steel.example",
+        "firmographics": {"industry": "Steel fabrication", "employees": 1900, "annual_revenue_usd": 540000000, "hq": "Birmingham, AL, USA", "tech_stack": ["Infor SyteLine", "Excel"]},
+        "signals": ["CFO quoted on 'modernizing finance' in an industry newsletter"],
+        "crm": {
+          "stage": "Open - new",
+          "owner": "Sam Ortiz (AE)",
+          "first_touch": "Outbound email",
+          "last_activity": "Reply 2 days ago",
+          "notes": "Cold outbound. The Assistant Controller replied 'interesting, send me more information'. No call is booked. We do not know of a project or a budget."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "n10-pallister",
+      "expected_status": "needs_discovery",
+      "category": "clear",
+      "why": "Fits on size with a real pain, but the call on file says funding is undecided until the CFO's January planning round and the CFO is not engaged.",
+      "lead": {"company": "Pallister Seafoods", "contact_name": "Fiona Garrow", "title": "Finance Manager", "source": "Inbound demo request"},
+      "account": {
+        "company": "Pallister Seafoods",
+        "domain": "pallister-seafoods.example",
+        "firmographics": {"industry": "Seafood processing", "employees": 820, "annual_revenue_usd": 200000000, "hq": "Seattle, WA, USA", "tech_stack": ["Microsoft Dynamics 365 Business Central", "Excel"]},
+        "signals": ["Requested a demo after reading a month-end close case study"],
+        "crm": {
+          "stage": "Open - working",
+          "owner": "Hana Kovacs (AE)",
+          "first_touch": "Inbound demo request",
+          "last_activity": "Intro call on 9 December",
+          "notes": "Intro call held with the Finance Manager. She described a 12-day month-end close."
+        },
+        "transcripts": [
+          {
+            "date": "2026-12-09",
+            "snippet": "Finance Manager: The pain is real - month-end takes us twelve days. Whether there's money for it is above my pay grade. The CFO sets priorities in the January planning round, so I'll know more after that."
+          }
+        ],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "r01-ashgrove",
+      "expected_status": "qualified",
+      "category": "discovery",
+      "why": "The CRM record only says a call was held. The call itself has the CFO-approved $160k, the project lead, the September deadline and the signer.",
+      "lead": {"company": "Ashgrove Freight Forwarding", "contact_name": "Aaron Pike", "title": "Director of Finance Operations", "source": "Inbound demo request"},
+      "account": {
+        "company": "Ashgrove Freight Forwarding",
+        "domain": "ashgrove-freight.example",
+        "firmographics": {"industry": "Freight forwarding", "employees": 900, "annual_revenue_usd": 230000000, "hq": "Savannah, GA, USA", "tech_stack": ["CargoWise", "Descartes TMS"]},
+        "signals": ["Requested a demo of carrier-invoice reconciliation"],
+        "crm": {
+          "stage": "Open - working",
+          "owner": "Devon Clarke (AE)",
+          "first_touch": "Inbound demo request",
+          "last_activity": "Discovery call held 2 days ago",
+          "notes": "Discovery call held with the Director of Finance Operations; see the call recording. Opportunity fields not yet updated."
+        },
+        "transcripts": [
+          {
+            "date": "2026-12-13",
+            "snippet": "Director of Finance Operations: Our CFO, Helen Marsh, approved $160k for this in next year's budget and I'm running the project. We need to be live before peak season starts in September. The core problem is reconciling carrier invoices across two TMS platforms by hand."
+          },
+          {
+            "date": "2026-12-13",
+            "snippet": "AE: Who signs? Director of Finance Operations: Helen signs, I recommend. IT wants a security review, which usually takes two weeks."
+          }
+        ],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "r02-beaconhill",
+      "expected_status": "qualified",
+      "category": "discovery",
+      "why": "The CRM record has no facts. The call has the budget owner (the VP herself), $110k earmarked, the Q2 audit deadline and a January start.",
+      "lead": {"company": "Beacon Hill Hospital Supply", "contact_name": "Monica Estrada", "title": "VP Supply Chain Finance", "source": "Customer referral"},
+      "account": {
+        "company": "Beacon Hill Hospital Supply",
+        "domain": "beaconhill-supply.example",
+        "firmographics": {"industry": "Hospital supply distribution", "employees": 1500, "annual_revenue_usd": 380000000, "hq": "Nashville, TN, USA", "tech_stack": ["Infor Lawson", "Tecsys"]},
+        "signals": ["Referred by an existing customer"],
+        "crm": {
+          "stage": "Open - working",
+          "owner": "Jorge Bello (AE)",
+          "first_touch": "Customer referral",
+          "last_activity": "Call completed 3 days ago",
+          "notes": "Call completed with the VP Supply Chain Finance. Notes pending."
+        },
+        "transcripts": [
+          {
+            "date": "2026-12-12",
+            "snippet": "VP Supply Chain Finance: I own the budget for this - it sits in my cost center and $110k is earmarked. The board wants contract-compliance reporting in place by the Q2 audit, so we'd start implementation in January."
+          },
+          {
+            "date": "2026-12-12",
+            "snippet": "VP Supply Chain Finance: Security review takes about two weeks and legal will want to use our paper. No other vendor is involved yet."
+          }
+        ],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "r03-tidewater",
+      "expected_status": "qualified",
+      "category": "discovery",
+      "why": "The CRM record has no facts. On the call the COO says budget is set aside, he signs under $200k and the process must be automated before 1 July.",
+      "lead": {"company": "Tidewater Marine Equipment", "contact_name": "Hugh Carrow", "title": "COO", "source": "Outbound call"},
+      "account": {
+        "company": "Tidewater Marine Equipment",
+        "domain": "tidewater-marine.example",
+        "firmographics": {"industry": "Marine equipment manufacturing", "employees": 640, "annual_revenue_usd": 175000000, "hq": "Norfolk, VA, USA", "tech_stack": ["Epicor Kinetic", "Salesforce"]},
+        "signals": ["Announced a new dealer program for 2027"],
+        "crm": {
+          "stage": "Open - working",
+          "owner": "Ruth Amadi (AE)",
+          "first_touch": "Outbound call",
+          "last_activity": "Second call held this week",
+          "notes": "Second call done. AE to update the opportunity fields."
+        },
+        "transcripts": [
+          {
+            "date": "2026-12-10",
+            "snippet": "COO: We've set aside budget this quarter, and I sign off on anything under $200k myself. The dealer-rebate process has to be automated before the new dealer program launches on 1 July. Right now it's four people and a spreadsheet."
+          }
+        ],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "r04-summitpeak",
+      "expected_status": "qualified",
+      "category": "discovery",
+      "why": "The CRM record has no facts. On the call the Controller says it is a CFO-funded priority, she owns the $130k line, and a decision is due within 30 days ahead of the June close.",
+      "lead": {"company": "Summit Peak Outdoor", "contact_name": "Elena Voight", "title": "Controller", "source": "Inbound demo request"},
+      "account": {
+        "company": "Summit Peak Outdoor",
+        "domain": "summitpeak-outdoor.example",
+        "firmographics": {"industry": "Outdoor retail", "employees": 1150, "annual_revenue_usd": 300000000, "hq": "Denver, CO, USA", "tech_stack": ["Microsoft Dynamics 365 Finance", "Shopify Plus"]},
+        "signals": ["Two finance-systems roles posted this quarter"],
+        "crm": {
+          "stage": "Open - working",
+          "owner": "Nora Salas (AE)",
+          "first_touch": "Inbound demo request",
+          "last_activity": "Call held 2 days ago",
+          "notes": "Inbound. Call held 2 days ago with the Finance Systems Manager and the Controller."
+        },
+        "transcripts": [
+          {
+            "date": "2026-12-13",
+            "snippet": "Controller: The CFO made this one of three funded priorities for the year. I'm the budget owner for the finance-systems line and we have about $130k. It has to be in place before we start the fiscal year-end close at the end of June, so we want a vendor decision within the next 30 days."
+          }
+        ],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "r05-junipervalley",
+      "expected_status": "disqualified",
+      "category": "discovery",
+      "why": "Looks promising on paper. On the call the contact says the budget was cut, the project was cancelled, she was only curious and has no say in purchasing.",
+      "lead": {"company": "Juniper Valley Health Network", "contact_name": "Sharon Okoye", "title": "Director of Revenue Cycle", "source": "Content download"},
+      "account": {
+        "company": "Juniper Valley Health Network",
+        "domain": "junipervalley-health.example",
+        "firmographics": {"industry": "Regional health network", "employees": 2200, "annual_revenue_usd": 600000000, "hq": "Sacramento, CA, USA", "tech_stack": ["Epic", "Workday"]},
+        "signals": [
+          "Downloaded three whitepapers on revenue-cycle automation",
+          "Director of Revenue Cycle attended our user conference"
+        ],
+        "crm": {
+          "stage": "Open - working",
+          "owner": "Felix Braun (AE)",
+          "first_touch": "Content download",
+          "last_activity": "Call held 4 days ago",
+          "notes": "Inbound from the Director of Revenue Cycle. Call held; recording on file."
+        },
+        "transcripts": [
+          {
+            "date": "2026-12-11",
+            "snippet": "Director of Revenue Cycle: I'll be straight with you - our budget was cut. There's no funding for new systems this year or next, and leadership cancelled the automation project last month. I was curious what's out there, that's all. I also don't have a say in purchasing."
+          }
+        ],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "r06-redwater",
+      "expected_status": "disqualified",
+      "category": "discovery",
+      "why": "The CRM record has no facts. On the call the contact says the company was acquired, the parent mandated its own platform, the local project is cancelled and he cannot bring in vendors.",
+      "lead": {"company": "Redwater Agricultural Co-op", "contact_name": "Walt Brenner", "title": "Operations Lead", "source": "Trade show"},
+      "account": {
+        "company": "Redwater Agricultural Co-op",
+        "domain": "redwater-coop.example",
+        "firmographics": {"industry": "Agricultural cooperative", "employees": 520, "annual_revenue_usd": 140000000, "hq": "Fargo, ND, USA", "tech_stack": ["Agvance", "Sage 100"]},
+        "signals": ["Hiring seasonal grain accountants"],
+        "crm": {
+          "stage": "Open - working",
+          "owner": "Ivy Tran (AE)",
+          "first_touch": "Trade show",
+          "last_activity": "Call held last week",
+          "notes": "Call held with the operations lead; recording on file."
+        },
+        "transcripts": [
+          {
+            "date": "2026-12-08",
+            "snippet": "Operations Lead: We were acquired by AgriNova last month. All systems decisions have moved to their headquarters and they've mandated their own platform. Our local project is cancelled and I'm not able to bring in vendors any more."
+          }
+        ],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "b01-calloway",
+      "expected_status": "qualified",
+      "category": "borderline",
+      "why": "Every ICP criterion is met except size, which misses both thresholds by under 10% (230 people, $46M). Labelled qualified: the thresholds describe 'mid-market', and 230 people with an approved $85k budget is not a tiny team below deal-size minimums. A strict reading of the size bar gives needs_discovery or disqualified.",
+      "lead": {"company": "Calloway Instruments", "contact_name": "Anita Rao", "title": "CFO", "source": "Inbound demo request"},
+      "account": {
+        "company": "Calloway Instruments",
+        "domain": "calloway-instruments.example",
+        "firmographics": {"industry": "Precision instrument manufacturing", "employees": 230, "annual_revenue_usd": 46000000, "hq": "Rochester, NY, USA", "tech_stack": ["Microsoft Dynamics GP (moving to Business Central)", "Excel"]},
+        "signals": ["ERP go-live planned for June 2027"],
+        "crm": {
+          "stage": "Open - proposal",
+          "owner": "Liam Odell (AE)",
+          "first_touch": "Inbound demo request",
+          "last_activity": "Proposal sent this week",
+          "notes": "CFO Anita Rao approved $85k and sponsors the project: automate order-to-cash before the ERP go-live in June 2027. Purchase paperwork has started."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "b02-everline",
+      "expected_status": "needs_discovery",
+      "category": "borderline",
+      "why": "Strong fit and direct access to the budget owner, but she says there is no active project and to call back in nine months. Not qualified (nothing time-bound). The ICP disqualifier is 'no budget and no project'; a budget owner exists, so labelled needs_discovery. Disqualified is a defensible reading.",
+      "lead": {"company": "Everline Telecom", "contact_name": "Beth Cho", "title": "VP Finance Operations", "source": "Outbound call"},
+      "account": {
+        "company": "Everline Telecom",
+        "domain": "everline-telecom.example",
+        "firmographics": {"industry": "Telecommunications", "employees": 5000, "annual_revenue_usd": 1400000000, "hq": "Dallas, TX, USA", "tech_stack": ["SAP S/4HANA", "Salesforce"]},
+        "signals": ["Three finance-operations roles posted this year"],
+        "crm": {
+          "stage": "Open - nurturing",
+          "owner": "Mina Park (AE)",
+          "first_touch": "Outbound call",
+          "last_activity": "Call with the VP Finance Operations 2 weeks ago",
+          "notes": "The VP Finance Operations owns the budget and likes the product, but says there is no active project: 'maybe in FY28 planning - call me in nine months'."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "b03-marlow",
+      "expected_status": "needs_discovery",
+      "category": "borderline",
+      "why": "Budget and timing are hearsay from an analyst about a director we have not met; decision-maker access is unconfirmed. Labelled needs_discovery. A reader who takes the analyst at her word could say qualified.",
+      "lead": {"company": "Marlow Cement", "contact_name": "Tess Arroyo", "title": "Senior Financial Analyst", "source": "Webinar registration"},
+      "account": {
+        "company": "Marlow Cement",
+        "domain": "marlow-cement.example",
+        "firmographics": {"industry": "Cement and aggregates", "employees": 1800, "annual_revenue_usd": 500000000, "hq": "St. Louis, MO, USA", "tech_stack": ["SAP ECC", "Excel"]},
+        "signals": ["Senior analyst attended two webinars"],
+        "crm": {
+          "stage": "Open - working",
+          "owner": "Alicia Grant (AE)",
+          "first_touch": "Webinar registration",
+          "last_activity": "E-mail from the analyst this week",
+          "notes": "A senior analyst says her director, Paula Kim, 'has budget and wants this done by Q3'. We have not met the director and nothing has been confirmed by her."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "b04-openhands",
+      "expected_status": "qualified",
+      "category": "borderline",
+      "why": "Headcount is far above the bar and revenue is below it ($38M). Budget owner, earmarked $70k, a spend-by deadline and multi-office complexity are all present. Labelled qualified. A strict reading of the revenue threshold gives needs_discovery or disqualified.",
+      "lead": {"company": "Open Hands Relief", "contact_name": "Samuel Mbeki", "title": "Finance Director", "source": "Inbound demo request"},
+      "account": {
+        "company": "Open Hands Relief",
+        "domain": "openhands-relief.example",
+        "firmographics": {"industry": "Nonprofit (humanitarian logistics)", "employees": 2000, "annual_revenue_usd": 38000000, "hq": "Atlanta, GA, USA", "tech_stack": ["Sage Intacct", "Excel"]},
+        "signals": ["Awarded a grant for finance-systems modernization"],
+        "crm": {
+          "stage": "Open - proposal",
+          "owner": "Sam Ortiz (AE)",
+          "first_touch": "Inbound demo request",
+          "last_activity": "Scoping call last week",
+          "notes": "Finance Director Samuel Mbeki owns a $70k grant earmarked for finance-systems modernization; the grant has to be spent by 31 December 2027. He wants donor-reporting reconciliation automated across 14 country offices."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "b05-clerestory",
+      "expected_status": "disqualified",
+      "category": "borderline",
+      "why": "Just over the size bar, but budget is a 'might', no project is defined and the CFO has twice declined to meet: the ICP's disqualifiers. needs_discovery is a defensible reading because the analyst is still engaged.",
+      "lead": {"company": "Clerestory Software", "contact_name": "Nina Feld", "title": "Revenue Operations Analyst", "source": "Outbound email"},
+      "account": {
+        "company": "Clerestory Software",
+        "domain": "clerestory-software.example",
+        "firmographics": {"industry": "B2B software", "employees": 260, "annual_revenue_usd": 55000000, "hq": "Raleigh, NC, USA", "tech_stack": ["Salesforce", "Oracle NetSuite"]},
+        "signals": ["Analyst opened four e-mails in the sequence"],
+        "crm": {
+          "stage": "Open - stalled",
+          "owner": "Jorge Bello (AE)",
+          "first_touch": "Outbound email",
+          "last_activity": "CFO declined a meeting last week",
+          "notes": "Our champion is a RevOps analyst. She says budget 'might' be available next year. The CFO has declined our meeting request twice. No project is defined."
+        },
+        "transcripts": [],
+        "crm_history": []
+      }
+    },
+    {
+      "id": "h01-stonegate",
+      "expected_status": "qualified",
+      "category": "history",
+      "why": "The current CRM record only says the account was reassigned. Earlier activity has the CFO-approved $170k, her sponsorship, the 1 March deadline and a passed security review.",
+      "lead": {"company": "Stonegate Paper & Packaging", "contact_name": "Gil Navarro", "title": "Director of Finance Operations", "source": "Outbound call"},
+      "account": {
+        "company": "Stonegate Paper & Packaging",
+        "domain": "stonegate-paper.example",
+        "firmographics": {"industry": "Paper and packaging", "employees": 1400, "annual_revenue_usd": 390000000, "hq": "Appleton, WI, USA", "tech_stack": ["Infor M3", "Kofax"]},
+        "signals": ["Job post for ERP cutover support, cutover dated 1 March 2027"],
+        "crm": {
+          "stage": "Open - working",
+          "owner": "Mina Park (AE)",
+          "first_touch": "Outbound call",
+          "last_activity": "Account reassigned this month",
+          "notes": "Account reassigned to a new AE this month. It was worked earlier in the year - see the activity history. Current contact: Director of Finance Operations."
+        },
+        "transcripts": [],
+        "crm_history": [
+          {"date": "2026-10-02", "type": "meeting", "summary": "On-site with CFO Aline Duarte. She confirmed $170k is approved in the FY27 budget for AP automation and named herself sponsor."},
+          {"date": "2026-10-20", "type": "email", "summary": "Director of Finance Operations: 'We need to be live before the 1 March ERP cutover. Procurement will issue the PO once the security review passes.'"},
+          {"date": "2026-11-08", "type": "note", "summary": "Security questionnaire returned with no open findings."}
+        ]
+      }
+    },
+    {
+      "id": "h02-bexley",
+      "expected_status": "qualified",
+      "category": "history",
+      "why": "The current CRM record only says a new owner was assigned. Earlier activity has the budget holder, $220k ring-fenced, the July deadline, a final shortlist of two and a decision date.",
+      "lead": {"company": "Bexley Rail Services", "contact_name": "Karen Liu", "title": "VP Operations Finance", "source": "Inbound RFP"},
+      "account": {
+        "company": "Bexley Rail Services",
+        "domain": "bexley-rail.example",
+        "firmographics": {"industry": "Rail maintenance services", "employees": 2900, "annual_revenue_usd": 800000000, "hq": "Chicago, IL, USA", "tech_stack": ["IBM Maximo", "Oracle E-Business Suite"]},
+        "signals": ["Timetable change announced for July 2027"],
+        "crm": {
+          "stage": "Open - working",
+          "owner": "Felix Braun (AE)",
+          "first_touch": "Inbound RFP",
+          "last_activity": "Owner changed this month",
+          "notes": "New owner assigned after a territory change. Open opportunity; the details are in earlier activity."
+        },
+        "transcripts": [],
+        "crm_history": [
+          {"date": "2026-09-18", "type": "meeting", "summary": "VP Operations Finance Karen Liu holds the budget: $220k is ring-fenced for maintenance-billing reconciliation. The steering committee wants it running by the July 2027 timetable change."},
+          {"date": "2026-11-27", "type": "email", "summary": "Procurement: 'The vendor shortlist is final - you and one other. The decision is on the agenda of the 14 February steering committee.'"}
+        ]
+      }
+    },
+    {
+      "id": "h03-cinderpeak",
+      "expected_status": "disqualified",
+      "category": "history",
+      "why": "The current record shows a fresh demo request from a fitting company. Earlier activity has a closed-lost with a five-year competitor agreement and a written do-not-solicit request.",
+      "lead": {"company": "Cinder Peak Brewing Group", "contact_name": "Jesse Lowell", "title": "Finance Analyst", "source": "Website form"},
+      "account": {
+        "company": "Cinder Peak Brewing Group",
+        "domain": "cinderpeak-brewing.example",
+        "firmographics": {"industry": "Brewing and distribution", "employees": 600, "annual_revenue_usd": 150000000, "hq": "Bend, OR, USA", "tech_stack": ["Ekos", "Oracle NetSuite"]},
+        "signals": ["Opened a third production site"],
+        "crm": {
+          "stage": "Open - new",
+          "owner": "Unassigned",
+          "first_touch": "Website form",
+          "last_activity": "Form fill this week",
+          "notes": "Inbound form fill this week from a finance analyst asking for a demo."
+        },
+        "transcripts": [],
+        "crm_history": [
+          {"date": "2026-09-10", "type": "opportunity", "summary": "Closed-lost. CFO: 'We signed a five-year agreement with another vendor for exactly this scope. Please do not contact us about it again before 2031.'"},
+          {"date": "2026-11-02", "type": "note", "summary": "Legal: account placed on the do-not-solicit list at the customer's written request."}
+        ]
+      }
+    },
+    {
+      "id": "h04-valethornton",
+      "expected_status": "disqualified",
+      "category": "history",
+      "why": "The current record shows a pricing request from a fitting company. Earlier activity has the wind-down of the only division that would use the product and the CFO stating there is no budget and no project.",
+      "lead": {"company": "Vale & Thornton Engineering", "contact_name": "Cory Singh", "title": "Operations Coordinator", "source": "Webinar registration"},
+      "account": {
+        "company": "Vale & Thornton Engineering",
+        "domain": "valethornton.example",
+        "firmographics": {"industry": "Engineering services", "employees": 450, "annual_revenue_usd": 85000000, "hq": "Tulsa, OK, USA", "tech_stack": ["Deltek Vantagepoint", "Excel"]},
+        "signals": ["Attended a webinar on field-service billing"],
+        "crm": {
+          "stage": "Open - new",
+          "owner": "Unassigned",
+          "first_touch": "Webinar registration",
+          "last_activity": "Pricing request 2 days ago",
+          "notes": "Webinar attendee; an operations coordinator asked for pricing."
+        },
+        "transcripts": [],
+        "crm_history": [
+          {"date": "2026-08-21", "type": "note", "summary": "The company announced the wind-down of its field-services division, the only part of the business that would use our product."},
+          {"date": "2026-08-29", "type": "email", "summary": "CFO: 'There is no budget and no project. The finance-operations team is being dissolved by year-end. Please close the opportunity.'"}
+        ]
+      }
+    },
+    {
+      "id": "h05-farrowdale",
+      "expected_status": "qualified",
+      "category": "history",
+      "why": "The current record only says the champion went quiet. Earlier activity has the board-approved $300k, the CFO in the room, the Easter deadline and contract redlines back from legal.",
+      "lead": {"company": "Farrowdale Grocers", "contact_name": "Owen Baptiste", "title": "Controller", "source": "Customer referral"},
+      "account": {
+        "company": "Farrowdale Grocers",
+        "domain": "farrowdale-grocers.example",
+        "firmographics": {"industry": "Grocery retail", "employees": 3200, "annual_revenue_usd": 1000000000, "hq": "Des Moines, IA, USA", "tech_stack": ["SAP Retail", "NCR"]},
+        "signals": ["Job post mentions pilot stores for 'cash office automation'"],
+        "crm": {
+          "stage": "Open - working",
+          "owner": "Hana Kovacs (AE)",
+          "first_touch": "Customer referral",
+          "last_activity": "AE re-opened the conversation yesterday",
+          "notes": "Our champion (the Controller) went quiet for three weeks; the AE re-opened the conversation yesterday."
+        },
+        "transcripts": [],
+        "crm_history": [
+          {"date": "2026-11-05", "type": "meeting", "summary": "CFO and Controller: the board approved $300k for store-level cash reconciliation. A pilot has to be running before the Easter trading period."},
+          {"date": "2026-11-19", "type": "email", "summary": "Controller: 'Contract redlines are back from legal. Expect signature in early December.'"}
+        ]
+      }
+    }
+  ]
+}
