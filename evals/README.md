@@ -13,6 +13,7 @@ python -m evals.status_eval --name smoke --limit 3 --repeats 1   # three leads, 
 python -m evals.status_eval --name baseline                      # all 48 leads, 3 repeats each
 python -m evals.status_eval --name baseline --resume             # finish an interrupted run
 python -m evals.status_eval --report evals/results/status/baseline   # rebuild the report, no API calls
+python -m evals.compare evals/results/status/a evals/results/status/b   # two results side by side, no API calls
 ```
 
 Each run goes through the real pipeline with the labeled leads' account records behind the
@@ -48,6 +49,11 @@ What the report measures:
   attempt reported ([`gtm_agent/pricing.py`](../gtm_agent/pricing.py)); the report adds those
   figures up. Results from before version 0.3 recorded no usage by model and have no cost
   section.
+
+[`compare.py`](compare.py) sets two results side by side on the runs both of them made, the same
+lead on the same repeat: whether the status agreed, how far apart the scores were, and what each
+paid per run. Use it to see what a change of model or setting did. Two runs of one configuration
+differ too, so read a small difference against the score spread in the result's own report.
 
 Everything in the report is recomputed from `runs.jsonl` by [`metrics.py`](metrics.py). The
 harness itself is tested offline: a scripted model that always gives the labeled status has to
