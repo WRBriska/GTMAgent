@@ -9,7 +9,8 @@ Three questions, three kinds of number:
 
 * Is the status right? Accuracy over all runs, per repeat and per category; precision and
   recall per status; a confusion matrix; and the accuracy of each lead's majority status.
-* Is the status stable? The share of leads that got the same status in every repeat.
+* Is the status stable? Of the leads that were run more than once, the share that got the same
+  status every time.
 * Do the scores move? The standard deviation and range of ``fit_score`` and ``intent_score``
   across a lead's repeats.
 """
@@ -292,7 +293,9 @@ def summarize(rows: Sequence[Row]) -> dict[str, Any]:
     interval = wilson_interval(majority_correct, len(leads))
     expected_counts = Counter(lead.expected for lead in leads)
     commonest = max(STATUSES, key=lambda status: expected_counts[status]) if leads else None
-    stable = [lead for lead in leads if lead.stable]
+    # One run of a lead says nothing about whether a second would agree with it.
+    repeated = [lead for lead in leads if lead.runs > 1]
+    stable = [lead for lead in repeated if lead.stable]
 
     by_category: dict[str, dict[str, Any]] = {}
     for category in dict.fromkeys(lead.category for lead in leads):
@@ -302,7 +305,8 @@ def summarize(rows: Sequence[Row]) -> dict[str, Any]:
             "leads": len(members),
             "runs": _accuracy(category_rows),
             "majority_vote": _tally(sum(lead.majority == lead.expected for lead in members), len(members)),
-            "stable_leads": sum(lead.stable for lead in members),
+            "repeated_leads": sum(lead.runs > 1 for lead in members),
+            "stable_leads": sum(lead.stable for lead in members if lead.runs > 1),
         }
 
     return {
@@ -327,8 +331,9 @@ def summarize(rows: Sequence[Row]) -> dict[str, Any]:
         "by_class": per_class(rows),
         "confusion": confusion_matrix(rows),
         "stability": {
-            **_share(len(stable), len(leads)),
-            "unstable": [lead.case_id for lead in leads if not lead.stable],
+            **_share(len(stable), len(repeated)),
+            "of": len(repeated),
+            "unstable": [lead.case_id for lead in repeated if not lead.stable],
         },
         "scores": {name: score_spread(leads, name) for name in SCORES},
         "mean_scores_by_expected": _mean_scores(rows),

@@ -79,6 +79,7 @@
           "total": 32,
           "rate": 1.0
         },
+        "repeated_leads": 32,
         "stable_leads": 32
       },
       "discovery": {
@@ -93,6 +94,7 @@
           "total": 6,
           "rate": 1.0
         },
+        "repeated_leads": 6,
         "stable_leads": 6
       },
       "borderline": {
@@ -107,6 +109,7 @@
           "total": 5,
           "rate": 0.6
         },
+        "repeated_leads": 5,
         "stable_leads": 4
       },
       "history": {
@@ -121,6 +124,7 @@
           "total": 5,
           "rate": 0.0
         },
+        "repeated_leads": 5,
         "stable_leads": 5
       }
     },
@@ -167,6 +171,7 @@
     "stability": {
       "leads": 47,
       "rate": 0.9791666666666666,
+      "of": 48,
       "unstable": [
         "b01-calloway"
       ]
@@ -386,6 +391,7 @@
         ]
       }
     ],
+    "lookups": null,
     "usage": {
       "total": {
         "llm_calls": 343,
@@ -406,7 +412,8 @@
         "median": 10.350000000000001,
         "max": 40.4
       }
-    }
+    },
+    "cost": null
   },
   "errors": []
 }

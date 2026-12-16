@@ -38,9 +38,11 @@ What the report measures:
   majority status over the repeats is the expected one, with a 95% Wilson interval. With 48
   leads that interval is about 10 points either side, so smaller differences between two
   results are noise.
-- **Status stability**: the share of leads that got the same status in every repeat.
+- **Status stability**: of the leads that were run more than once, the share that got the same
+  status in every repeat.
 - **Score variance**: the standard deviation and the range of `fit_score` and `intent_score`
-  across each lead's repeats.
+  across each lead's repeats. A result with one run per lead reports neither of these two, and
+  a result that is missing runs it set out to make says so at the top of its report.
 - **Cost**: what the runs cost at Anthropic's list prices, in total, per run, model by model,
   and by how a run ended. Each run is priced when it finishes, from the tokens every model
   attempt reported ([`gtm_agent/pricing.py`](../gtm_agent/pricing.py)); the report adds those

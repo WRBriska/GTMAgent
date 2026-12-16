@@ -170,6 +170,12 @@ def describe_run(
 
 
 # ── Report ───────────────────────────────────────────────────────────────────────────────────
+_NOT_REPEATED = (
+    "Not measured: every lead was run once, and this takes at least two runs of a lead "
+    "(`--repeats 2` or more)."
+)
+
+
 def render_report(
     name: str, run: dict[str, Any], summary: dict[str, Any], errors: Sequence[dict[str, Any]]
 ) -> str:
@@ -188,8 +194,8 @@ def render_report(
         "",
         f"- Model: {harness.describe_models(run)}, at most {run.get('max_discovery_rounds')} "
         "discovery round(s).",
-        f"- Runs: {summary['leads']} leads x {summary['repeats']} repeat(s) = {summary['runs']} scored runs; "
-        f"each run {mode}.",
+        f"- Runs: {_scored_runs(summary)}; each run {mode}.",
+        *_coverage(run, summary),
         f"- Dataset: `{run.get('dataset_file')}` (fingerprint `{run.get('dataset_digest')}`). "
         f"Code: commit `{run.get('commit')}`, gtm-agent {run.get('versions', {}).get('gtm_agent')}, "
         f"anthropic {run.get('versions', {}).get('anthropic')}.",
@@ -228,7 +234,9 @@ def render_report(
                     entry["leads"],
                     fraction(entry["runs"]),
                     fraction(entry["majority_vote"]),
-                    f"{entry['stable_leads']}/{entry['leads']}",
+                    f"{entry['stable_leads']}/{entry['repeated_leads']}"
+                    if entry["repeated_leads"]
+                    else "n/a",
                 )
                 for category, entry in summary["by_category"].items()
             ],
@@ -268,20 +276,62 @@ def render_report(
         "",
         "## Is the status stable?",
         "",
-        f"{stability['leads']} of {summary['leads']} leads ({pct(stability['rate'])}) got the same "
-        "status in every repeat."
-        + (
-            f" Leads that flipped: {', '.join(f'`{case_id}`' for case_id in stability['unstable'])}."
-            if stability["unstable"]
-            else ""
-        ),
+        _stability(summary),
         "",
         "## Do the scores move?",
         "",
-        "Standard deviation and range of each score across a lead's repeats (0-100 scale):",
-        "",
+    ]
+    if not stability["of"]:
+        lines += [_NOT_REPEATED, ""]
+    else:
+        lines += ["Standard deviation and range of each score across a lead's repeats (0-100 scale):", ""]
+        lines += _spread_table(summary)
+        lines += [""]
+    lines += _after_spread(run, summary, errors)
+    return "\n".join(lines) + "\n"
+
+
+def _scored_runs(summary: dict[str, Any]) -> str:
+    leads, repeats, runs = summary["leads"], summary["repeats"], summary["runs"]
+    if leads * repeats == runs:
+        return f"{leads} leads x {repeats} repeat(s) = {runs} scored runs"
+    return f"{runs} scored runs of {leads} leads, over {repeats} repeat(s)"
+
+
+def _coverage(run: dict[str, Any], summary: dict[str, Any]) -> list[str]:
+    """One line for a result that is missing runs it set out to make, and nothing for a whole one."""
+    cases, repeats = run.get("cases"), run.get("repeats")
+    if not isinstance(cases, int) or not isinstance(repeats, int) or summary["runs"] >= cases * repeats:
+        return []
+    unscored = cases - summary["leads"]
+    return [
+        f"- Incomplete: {summary['runs']} of the {cases * repeats} runs this result set out to make "
+        f"({cases} leads x {repeats} repeat(s)) were scored."
+        + (f" Leads with no scored run: {unscored} of {cases}." if unscored > 0 else "")
+        + " Every figure below is over the scored runs only."
     ]
 
+
+def _stability(summary: dict[str, Any]) -> str:
+    stability = summary["stability"]
+    if not stability["of"]:
+        return _NOT_REPEATED
+    stable, repeated, share = stability["leads"], stability["of"], pct(stability["rate"])
+    once = summary["leads"] - repeated
+    if once:
+        text = (
+            f"Of the leads that were run more than once, {stable} of {repeated} ({share}) got the same "
+            f"status in every repeat. Leads run once, which this does not count: {once}."
+        )
+    else:
+        text = f"{stable} of {repeated} leads ({share}) got the same status in every repeat."
+    if stability["unstable"]:
+        text += f" Leads that flipped: {', '.join(f'`{case_id}`' for case_id in stability['unstable'])}."
+    return text
+
+
+def _spread_table(summary: dict[str, Any]) -> list[str]:
+    """How far the two scores move between a lead's repeats, as table lines."""
     spread_rows = []
     for label, key in (
         ("Mean standard deviation", "mean_sd"),
@@ -306,10 +356,14 @@ def render_report(
             else:
                 cells.append(num(value))
         spread_rows.append((label, *cells))
-    lines += table(("", "fit_score", "intent_score"), spread_rows, align="lrr")
+    return table(("", "fit_score", "intent_score"), spread_rows, align="lrr")
 
-    lines += [
-        "",
+
+def _after_spread(
+    run: dict[str, Any], summary: dict[str, Any], errors: Sequence[dict[str, Any]]
+) -> list[str]:
+    """The rest of the report: mean scores, misses, lookups, usage, cost and the runs that failed."""
+    lines = [
         "Mean score by expected status:",
         "",
         *table(
@@ -412,7 +466,7 @@ def render_report(
                 [(f"`{e['case_id']}`", e["repeat"], e["error_class"], e["error"]) for e in errors],
             ),
         ]
-    return "\n".join(lines) + "\n"
+    return lines
 
 
 def _run_key(record: dict[str, Any]) -> tuple[str, int]:
@@ -477,6 +531,7 @@ def _make_llm(settings: Settings) -> StructuredLLM:
 
 def _headline(summary: dict[str, Any]) -> str:
     fit, intent = summary["scores"]["fit_score"], summary["scores"]["intent_score"]
+    stability = summary["stability"]
     spread = (
         f"; score SD fit {num(fit.get('mean_sd'))}, intent {num(intent.get('mean_sd'))}"
         if fit.get("leads")
@@ -484,8 +539,12 @@ def _headline(summary: dict[str, Any]) -> str:
     )
     return (
         f"{fraction(summary['accuracy'])} runs correct; majority status right on "
-        f"{fraction(summary['majority_vote'])} leads; same status every repeat on "
-        f"{summary['stability']['leads']}/{summary['leads']}{spread}"
+        f"{fraction(summary['majority_vote'])} leads; "
+        + (
+            f"same status every repeat on {stability['leads']}/{stability['of']}{spread}"
+            if stability["of"]
+            else "one run per lead, so stability and score spread were not measured"
+        )
     )
 
 

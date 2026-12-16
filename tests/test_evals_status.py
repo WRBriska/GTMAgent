@@ -325,7 +325,12 @@ def test_the_command_writes_rows_a_summary_and_a_report(
     assert "| Runs with the expected status | 6/6 (100.0%) |" in report
     assert "3 leads x 2 repeat(s) = 6 scored runs" in report
     assert "None: every run matched its label." in report
-    assert "6/6 (100.0%) runs correct" in capsys.readouterr().err
+    assert "3 of 3 leads (100.0%) got the same status in every repeat." in report
+    assert "| `clear` | 3 | 6/6 (100.0%) | 3/3 (100.0%) | 3/3 |" in report
+    assert "Incomplete" not in report
+    err = capsys.readouterr().err
+    assert "6/6 (100.0%) runs correct" in err
+    assert "same status every repeat on 3/3; score SD fit 0.0, intent 0.0" in err
 
 
 def test_the_report_lists_misses_with_what_the_agent_said(tmp_path: Path, scripted: dict[str, Any]) -> None:
@@ -336,6 +341,79 @@ def test_the_report_lists_misses_with_what_the_agent_said(tmp_path: Path, script
     report = (tmp_path / "null" / "REPORT.md").read_text(encoding="utf-8")
     assert "| `d01-pixelfinch` | clear | disqualified | qualified | 90 | 85 |" in report
     assert "| Runs with the expected status | 1/2 (50.0%) |" in report
+
+
+def test_a_result_with_one_run_per_lead_claims_nothing_about_stability(
+    tmp_path: Path, scripted: dict[str, Any], capsys: Any
+) -> None:
+    assert main(["--out", str(tmp_path), "--name", "once", "--only", "q01,d01", "--repeats", "1"]) == 0
+
+    report = (tmp_path / "once" / "REPORT.md").read_text(encoding="utf-8")
+    not_measured = (
+        "Not measured: every lead was run once, and this takes at least two runs of a lead "
+        "(`--repeats 2` or more)."
+    )
+    assert f"## Is the status stable?\n\n{not_measured}\n" in report
+    assert f"## Do the scores move?\n\n{not_measured}\n\nMean score by expected status:" in report
+    assert "same status in every repeat" not in report
+    assert "Standard deviation" not in report
+    assert "| `clear` | 2 | 2/2 (100.0%) | 2/2 (100.0%) | n/a |" in report
+    assert "Incomplete" not in report
+    assert (
+        "2/2 (100.0%) runs correct; majority status right on 2/2 (100.0%) leads; "
+        "one run per lead, so stability and score spread were not measured\n"
+    ) in capsys.readouterr().err
+
+
+def test_an_incomplete_result_says_how_much_of_it_was_scored(
+    tmp_path: Path, scripted: dict[str, Any]
+) -> None:
+    cases = select(CASES, ids=["q01", "q02"])
+
+    def flaky(prompt: str) -> Any:
+        case = _case_in(prompt, cases)
+        return LLMRefusalError("cyber") if case.id.startswith("q02") else fakes.qualification("qualified")
+
+    scripted["llm"] = FakeLLM({Qualification: flaky})
+    assert main(["--out", str(tmp_path), "--name", "part", "--only", "q01,q02", "--repeats", "2"]) == 1
+
+    report = (tmp_path / "part" / "REPORT.md").read_text(encoding="utf-8")
+    assert "- Runs: 1 leads x 2 repeat(s) = 2 scored runs; each run stopped before" in report
+    assert (
+        "- Incomplete: 2 of the 4 runs this result set out to make (2 leads x 2 repeat(s)) were scored. "
+        "Leads with no scored run: 1 of 2. Every figure below is over the scored runs only.\n"
+    ) in report
+    assert "- Runs that failed before a verdict: 2. They are listed at the end and are not scored." in report
+
+
+def test_a_result_cut_short_between_repeats_counts_only_the_repeated_leads(
+    tmp_path: Path, scripted: dict[str, Any], capsys: Any
+) -> None:
+    cases = select(CASES, ids=["q01", "q02"])
+    arguments = ["--out", str(tmp_path), "--name", "cut", "--only", "q01,q02"]
+    assert main([*arguments, "--repeats", "1"]) == 0
+    answer = oracle(cases)
+
+    def flaky(prompt: str) -> Any:
+        return LLMRefusalError("cyber") if _case_in(prompt, cases).id.startswith("q02") else answer(prompt)
+
+    scripted["llm"] = FakeLLM({Qualification: flaky})
+    capsys.readouterr()
+    assert main([*arguments, "--repeats", "2", "--resume"]) == 1  # the second run of q02 failed
+
+    report = (tmp_path / "cut" / "REPORT.md").read_text(encoding="utf-8")
+    assert "- Runs: 3 scored runs of 2 leads, over 2 repeat(s); each run stopped before" in report
+    assert (
+        "- Incomplete: 3 of the 4 runs this result set out to make (2 leads x 2 repeat(s)) were scored. "
+        "Every figure below is over the scored runs only.\n"
+    ) in report
+    assert (
+        "Of the leads that were run more than once, 1 of 1 (100.0%) got the same status in every repeat. "
+        "Leads run once, which this does not count: 1.\n"
+    ) in report
+    assert "| `clear` | 2 | 3/3 (100.0%) | 2/2 (100.0%) | 1/1 |" in report
+    assert "| Leads with identical scores every repeat | 1/1 (100.0%) | 1/1 (100.0%) |" in report
+    assert "same status every repeat on 1/1; score SD fit 0.0, intent 0.0" in capsys.readouterr().err
 
 
 def test_an_existing_result_is_not_overwritten(tmp_path: Path, scripted: dict[str, Any], capsys: Any) -> None:
@@ -375,7 +453,9 @@ def test_resume_runs_only_what_is_missing_and_retries_failures(
     assert len(healthy.calls_for(Qualification)) == 1  # only the failed run was repeated
     # The earlier failure stays on file, and the report no longer counts it.
     assert len(read_jsonl(out / "errors.jsonl")) == 1
-    assert "Runs that failed before a verdict: 0." in (out / "REPORT.md").read_text(encoding="utf-8")
+    report = (out / "REPORT.md").read_text(encoding="utf-8")
+    assert "Runs that failed before a verdict: 0." in report
+    assert "Incomplete" not in report
 
 
 def test_resume_refuses_to_mix_rows_from_another_model(

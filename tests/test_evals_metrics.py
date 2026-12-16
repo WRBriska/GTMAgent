@@ -125,6 +125,7 @@ def test_categories_are_scored_separately() -> None:
     assert list(by_category) == ["clear", "borderline"]
     assert by_category["clear"]["runs"]["correct"] == 5 and by_category["clear"]["runs"]["total"] == 6
     assert by_category["clear"]["majority_vote"]["correct"] == 2
+    assert by_category["clear"]["repeated_leads"] == 2
     assert by_category["clear"]["stable_leads"] == 1
     assert by_category["borderline"]["runs"] == {"correct": 1, "total": 3, "rate": pytest.approx(1 / 3)}
     assert by_category["borderline"]["majority_vote"]["correct"] == 0
@@ -163,7 +164,29 @@ def test_the_confusion_matrix_has_every_cell() -> None:
 def test_stability_names_the_leads_that_flipped() -> None:
     stability = metrics.summarize(ROWS)["stability"]
 
-    assert stability == {"leads": 1, "rate": pytest.approx(1 / 3), "unstable": ["b", "c"]}
+    assert stability == {"leads": 1, "rate": pytest.approx(1 / 3), "of": 3, "unstable": ["b", "c"]}
+
+
+def test_one_run_of_a_lead_says_nothing_about_stability() -> None:
+    summary = metrics.summarize([row for row in ROWS if row["repeat"] == 1])
+
+    assert summary["stability"] == {"leads": 0, "rate": None, "of": 0, "unstable": []}
+    assert summary["by_category"]["clear"]["repeated_leads"] == 0
+    assert summary["by_category"]["clear"]["stable_leads"] == 0
+    assert summary["scores"]["fit_score"] == {"leads": 0}
+
+
+def test_stability_counts_only_the_leads_run_more_than_once() -> None:
+    # a three times, b twice (it flipped), c once.
+    rows = [row for row in ROWS if (row["case_id"], row["repeat"]) not in {("b", 3), ("c", 2), ("c", 3)}]
+
+    summary = metrics.summarize(rows)
+
+    assert summary["stability"] == {"leads": 1, "rate": 0.5, "of": 2, "unstable": ["b"]}
+    assert summary["by_category"]["clear"]["repeated_leads"] == 2
+    assert summary["by_category"]["borderline"]["repeated_leads"] == 0
+    assert summary["by_category"]["borderline"]["stable_leads"] == 0
+    assert summary["scores"]["fit_score"]["leads"] == 2
 
 
 def test_score_spread_is_the_sample_standard_deviation_per_lead() -> None:
