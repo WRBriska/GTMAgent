@@ -438,6 +438,7 @@ is not covered.
 uv sync --locked --all-extras            # the versions in uv.lock (or: pip install -e ".[dev,tracing]")
 uv run pytest                            # offline: no credentials, no network
 uv run ruff check . && uv run ruff format --check .
+uv run mypy                              # strict, over gtm_agent/, evals/ and main.py
 ```
 
 The suite runs the real graph with a scripted model, and the model client against a scripted

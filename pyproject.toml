@@ -30,6 +30,7 @@ tracing = [
     "opentelemetry-exporter-otlp-proto-http>=1.20,<2",
 ]
 dev = [
+    "mypy>=2.3",
     "pytest>=8",
     "ruff>=0.6",
     # The tests read spans back from the SDK's in-memory exporter.
@@ -49,6 +50,13 @@ version = { attr = "gtm_agent.__version__" }
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-q"
+
+[tool.mypy]
+# The package, the evals and the entry point, in strict mode. The tests are not checked: many
+# of them pass a wrong type on purpose, to see it rejected.
+files = ["gtm_agent", "evals", "main.py"]
+strict = true
+warn_unreachable = true
 
 [tool.ruff]
 line-length = 110
