@@ -11,7 +11,7 @@ import pytest
 
 from gtm_agent import BatchResult, load_leads, rank_results, resume_gtm_agent, run_batch
 from gtm_agent.errors import ConfigError, LLMRefusalError
-from gtm_agent.schemas import Qualification, Recommendation, ResearchBrief
+from gtm_agent.schemas import DiscoveryResult, Qualification, Recommendation, ResearchBrief
 from tests import fakes
 from tests.fakes import FakeLLM
 
@@ -154,11 +154,22 @@ def test_runs_sharing_a_graph_do_not_mix_state(make_graph) -> None:
         expected = verdict_for(lead["company"])["status"]
         assert r.state["qualification"]["status"] == expected
         assert r.state["log"][0].startswith(f"Researched {lead['company']}:")
-        # Usage is this run's own: 2 calls when disqualified, 4 with a discovery round, else 3.
+        # Usage is this run's own: 2 calls when disqualified, 3 when qualified, and 5 with a
+        # discovery round, which takes one turn to ask for lookups and one to report.
         assert (
             r.state["usage"]["llm_calls"]
-            == {"disqualified": 2, "needs_discovery": 4, "qualified": 3}[expected]
+            == {"disqualified": 2, "needs_discovery": 5, "qualified": 3}[expected]
         )
+
+
+def test_a_batch_never_stops_to_ask_a_person(make_graph) -> None:
+    # Nobody is watching a batch, so discovery is offered the lookups and nothing else.
+    llm = scripted()
+    results = run_batch(LEADS, graph=make_graph(llm))
+
+    offered = [turn.tools for turn in llm.calls_for(DiscoveryResult)]
+    assert offered and all("ask_human" not in tools for tools in offered)
+    assert all(r.ok and r.state["pending_question"] == "" for r in results)
 
 
 def test_an_exception_in_the_callback_propagates(make_graph) -> None:
@@ -178,6 +189,10 @@ def test_edge_cases(make_graph) -> None:
 def test_one_off_configuration_builds_a_graph() -> None:
     results = run_batch(LEADS[:1], llm=scripted())
     assert results[0].ok
+
+    main, research = scripted(), FakeLLM()
+    assert run_batch(LEADS[:1], llm=main, research_llm=research)[0].ok
+    assert research.schemas() == [ResearchBrief] and ResearchBrief not in main.schemas()
 
 
 # ── rank_results ─────────────────────────────────────────────────────────────────────────────

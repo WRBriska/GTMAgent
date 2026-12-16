@@ -10,7 +10,9 @@ from typing import Any
 import pytest
 
 from gtm_agent import GTMAgentError, MockProvider, Settings, build_graph, resume_gtm_agent, run_gtm_agent
+from gtm_agent.discovery import TASK as DISCOVERY_TASK
 from gtm_agent.errors import LeadValidationError, LLMOutputError, LLMRefusalError
+from gtm_agent.graph import NODE_NAMES
 from gtm_agent.prompts import ALREADY_REPORTED_LABEL, SECURITY_DIRECTIVE
 from gtm_agent.schemas import DiscoveryResult, Qualification, Recommendation, ResearchBrief
 from tests import fakes
@@ -24,7 +26,7 @@ BUDGET_ANSWER = fakes.discovery(
 TASK_LINES = {
     "Produce the research brief from the account data below.",
     "Qualify this account.",
-    "Capture every answer supported by the evidence and list what remains open.",
+    DISCOVERY_TASK,
     "Recommend the next best action and draft the outreach.",
 }
 
@@ -105,7 +107,17 @@ def test_discovery_answers_feed_a_second_qualification(make_graph) -> None:
     )
     state, nodes = run(make_graph(llm), NORTHWIND)
 
-    assert nodes == ["intake", "research", "qualify", "discovery", "qualify", "recommend", "guard"]
+    assert nodes == [
+        "intake",
+        "research",
+        "qualify",
+        "discovery",  # the model asks for lookups
+        "discovery_tools",
+        "discovery",  # and reports what it found
+        "qualify",
+        "recommend",
+        "guard",
+    ]
     assert state["discovery_rounds"] == 1
     assert state["discovery"] == {
         "captured": [{"question": "Who owns the budget?", "answer": "The CFO"}],
@@ -114,13 +126,19 @@ def test_discovery_answers_feed_a_second_qualification(make_graph) -> None:
         "new_answers": 1,
     }
     assert state["qualification"]["status"] == "qualified"
-    assert state["usage"]["llm_calls"] == 5
-    assert state["log"][2] == "Discovery round 1: captured 1 new answer(s), 1 still open."
+    assert state["usage"]["llm_calls"] == 6
+    assert state["log"][2:5] == [
+        'Discovery searched the call transcripts for "budget owner decision timeline": '
+        "2 of 2 passage(s) returned.",
+        "Discovery pulled the CRM history: 3 of 3 entries returned.",
+        "Discovery round 1: captured 1 new answer(s), 1 still open.",
+    ]
 
     first, second = llm.calls_for(Qualification)
     assert "The CFO" not in first.user and "The CFO" in second.user
-    (asked,) = llm.calls_for(DiscoveryResult)
-    assert "Budget owner" in asked.user and "IT security has to approve" in asked.user
+    opened, answered = llm.calls_for(DiscoveryResult)
+    assert "Budget owner" in opened.user and "IT security has to approve" not in opened.user
+    assert "IT security has to approve" in answered.user
 
 
 def test_discovery_that_learns_nothing_does_not_requalify(make_graph) -> None:
@@ -132,14 +150,23 @@ def test_discovery_that_learns_nothing_does_not_requalify(make_graph) -> None:
     )
     state, nodes = run(make_graph(llm), NORTHWIND)
 
-    assert nodes == ["intake", "research", "qualify", "discovery", "recommend", "guard"]
+    assert nodes == [
+        "intake",
+        "research",
+        "qualify",
+        "discovery",
+        "discovery_tools",
+        "discovery",
+        "recommend",
+        "guard",
+    ]
     assert llm.schemas().count(Qualification) == 1
     assert state["qualification"]["status"] == "needs_discovery"
     assert state["discovery"]["new_answers"] == 0
     assert state["recommendation"]["next_best_action"]
 
 
-def test_discovery_without_transcripts_skips_the_model(make_graph) -> None:
+def test_discovery_with_nothing_on_file_skips_the_model(make_graph) -> None:
     llm = FakeLLM({Qualification: NEEDS_DISCOVERY})
     state, nodes = run(make_graph(llm), {"company": "TinyFox Studio"})
 
@@ -148,7 +175,8 @@ def test_discovery_without_transcripts_skips_the_model(make_graph) -> None:
     assert state["discovery"]["captured"] == []
     assert state["discovery"]["open_questions"] == ["Budget owner", "Timeline"]
     assert state["discovery"]["new_answers"] == 0
-    assert state["log"][2] == "Discovery round 1: no call transcripts on file; 2 item(s) still open."
+    assert state["discovery_lookups"] == []
+    assert state["log"][2] == "Discovery round 1: nothing on file to look through; 2 item(s) still open."
     assert state["usage"]["llm_calls"] == 3
 
 
@@ -166,7 +194,8 @@ def test_discovery_loop_stops_at_the_budget(make_graph, rounds: int) -> None:
     )
     state, nodes = run(make_graph(llm, max_discovery_rounds=rounds), NORTHWIND)
 
-    assert nodes.count("discovery") == rounds
+    assert nodes.count("discovery") == 2 * rounds  # per round: one turn to look things up, one to report
+    assert nodes.count("discovery_tools") == rounds
     assert nodes.count("qualify") == rounds + 1
     assert nodes[-2:] == ["recommend", "guard"]
     assert state["discovery_rounds"] == rounds
@@ -185,14 +214,16 @@ def test_reworded_questions_are_not_captured_twice(make_graph) -> None:
     )
     state, nodes = run(make_graph(llm), NORTHWIND)
 
-    assert nodes.count("discovery") == 2
+    assert state["discovery_rounds"] == 2
     assert state["discovery"]["captured"] == [
         {"question": "Who owns the budget?", "answer": "The CFO"},
         {"question": "What is the timeline?", "answer": "Before Q4"},
     ]
     assert state["discovery"]["new_answers"] == 1
     # The second round was told what the first had already captured.
-    assert '"answer": "The CFO"' in llm.calls_for(DiscoveryResult)[1].user
+    first_round, second_round_opening = llm.calls_for(DiscoveryResult)[0], llm.calls_for(DiscoveryResult)[2]
+    assert '"answer": "The CFO"' not in first_round.user
+    assert '"answer": "The CFO"' in second_round_opening.user
 
 
 def test_domain_is_the_lookup_key_when_given(make_graph) -> None:
@@ -210,19 +241,29 @@ def test_unknown_account_runs_on_synthesized_data(make_graph) -> None:
     assert state["log"][0] == "Researched Northwind Traders: 0 buying-signal record(s) on file."
 
 
-def test_a_provider_with_no_data_still_gets_a_full_run(make_graph) -> None:
-    class EmptyProvider:  # the skeleton in the README: every lookup returns nothing
-        def enrich_account(self, identifier: str) -> Any: ...
-        def search_buying_signals(self, identifier: str) -> Any: ...
-        def get_crm_record(self, identifier: str) -> Any: ...
-        def get_call_transcripts(self, identifier: str) -> Any: ...
+class EmptyProvider:  # the skeleton in the README: every lookup returns nothing
+    def enrich_account(self, identifier: str) -> Any: ...
+    def search_buying_signals(self, identifier: str) -> Any: ...
+    def get_crm_record(self, identifier: str) -> Any: ...
+    def get_call_transcripts(self, identifier: str) -> Any: ...
 
+
+def test_a_provider_with_no_data_still_gets_a_full_run(make_graph) -> None:
     state, nodes = run(make_graph(provider=EmptyProvider()), {"domain": "northwind.example"})
 
     assert nodes == ["intake", "research", "qualify", "recommend", "guard"]
     assert state["research"]["raw"] == {"firmographics": {}, "signals": [], "crm": {}}
     # With no company name from the lead or the provider, the log falls back to the domain.
     assert state["log"][0] == "Researched northwind.example: 0 buying-signal record(s) on file."
+
+
+def test_discovery_copes_with_a_provider_that_has_no_history_method(make_graph) -> None:
+    llm = FakeLLM({Qualification: NEEDS_DISCOVERY})
+    state, nodes = run(make_graph(llm, provider=EmptyProvider()), {"domain": "northwind.example"})
+
+    assert nodes == ["intake", "research", "qualify", "discovery", "recommend", "guard"]
+    assert DiscoveryResult not in llm.schemas()
+    assert state["discovery"]["open_questions"] == ["Budget owner", "Timeline"]
 
 
 # ── Lead validation ──────────────────────────────────────────────────────────────────────────
@@ -272,8 +313,13 @@ def test_reusing_a_thread_for_another_lead_starts_clean(make_graph) -> None:
     second = run_gtm_agent({"company": "TinyFox Studio"}, thread_id="shared", graph=graph)
 
     assert first["discovery_rounds"] == 1 and first["recommendation"]
+    assert [lookup["tool"] for lookup in first["discovery_lookups"]] == [
+        "search_transcripts",
+        "get_crm_history",
+    ]
     assert second["lead"] == {"company": "TinyFox Studio"}
     assert second["discovery"] == {} and second["discovery_rounds"] == 0
+    assert second["discovery_lookups"] == [] and second["discovery_messages"] == []
     assert second["recommendation"] == {}
     assert second["stage"] == "qualify"
     assert second["log"] == [
@@ -354,6 +400,69 @@ def test_resuming_an_unknown_thread_is_an_error(make_graph) -> None:
         resume_gtm_agent("never-ran", graph=make_graph())
 
 
+# ── Stopping early ───────────────────────────────────────────────────────────────────────────
+def test_stop_before_recommend_returns_the_verdict_without_drafting_outreach(make_graph) -> None:
+    llm = FakeLLM()
+    graph = make_graph(llm)
+
+    state = run_gtm_agent(NORTHWIND, graph=graph, stop_before=("recommend",))
+
+    assert llm.schemas() == [ResearchBrief, Qualification]
+    assert state["qualification"]["status"] == "qualified"
+    assert state["recommendation"] == {}
+    assert state["review"] == {}
+    assert list(graph.checkpointer.list(None)) == []  # a private run is still cleaned up
+
+
+def test_stop_before_still_runs_the_discovery_loop(make_graph) -> None:
+    llm = FakeLLM(
+        {
+            Qualification: [
+                fakes.qualification("needs_discovery", missing_info=["Budget?"]),
+                fakes.qualification(),
+            ],
+            DiscoveryResult: fakes.discovery(captured=[("Budget?", "Approved by the CFO.")]),
+        }
+    )
+
+    state = run_gtm_agent(NORTHWIND, graph=make_graph(llm), stop_before="recommend")
+
+    assert llm.schemas() == [ResearchBrief, Qualification, DiscoveryResult, DiscoveryResult, Qualification]
+    assert state["qualification"]["status"] == "qualified"
+    assert state["discovery_rounds"] == 1
+
+
+def test_a_disqualified_lead_finishes_even_with_stop_before_recommend(make_graph) -> None:
+    graph = make_graph(FakeLLM({Qualification: fakes.qualification("disqualified", 5, 10)}))
+
+    state = run_gtm_agent(NORTHWIND, graph=graph, stop_before=("recommend",))
+
+    assert state["review"] == {"required": False, "reasons": []}  # the guard ran: nothing was left to stop at
+
+
+def test_a_stopped_run_can_be_finished_later(make_graph) -> None:
+    llm = FakeLLM()
+    graph = make_graph(llm)
+    run_gtm_agent(NORTHWIND, thread_id="verdict-first", graph=graph, stop_before=("recommend",))
+    assert graph.get_state(thread("verdict-first")).next == ("recommend",)
+
+    nodes: list[str] = []
+    state = resume_gtm_agent("verdict-first", graph=graph, on_update=lambda node, _update: nodes.append(node))
+
+    assert nodes == ["recommend", "guard"]
+    assert llm.schemas() == [ResearchBrief, Qualification, Recommendation]  # nothing ran twice
+    assert state["recommendation"]["priority"] == "high"
+
+
+def test_stop_before_rejects_a_node_that_does_not_exist(make_graph) -> None:
+    with pytest.raises(ValueError, match="no such node: outreach"):
+        run_gtm_agent(NORTHWIND, graph=make_graph(), stop_before=("outreach",))
+
+
+def test_node_names_match_the_graph(make_graph) -> None:
+    assert set(make_graph().nodes) - {"__start__"} == set(NODE_NAMES)
+
+
 # ── Wiring ───────────────────────────────────────────────────────────────────────────────────
 def test_on_update_receives_plain_updates(make_graph) -> None:
     updates: list[tuple[str, dict[str, Any]]] = []
@@ -370,6 +479,8 @@ def test_on_update_receives_plain_updates(make_graph) -> None:
 def test_graph_and_configuration_cannot_be_passed_together(make_graph) -> None:
     with pytest.raises(ValueError, match="build_graph"):
         run_gtm_agent(NORTHWIND, graph=make_graph(), settings=Settings())
+    with pytest.raises(ValueError, match="research_llm"):
+        run_gtm_agent(NORTHWIND, graph=make_graph(), research_llm=FakeLLM())
 
 
 def test_one_off_configuration_builds_a_graph() -> None:
@@ -382,9 +493,90 @@ def test_one_off_configuration_builds_a_graph() -> None:
 
 def test_default_graph_builds_without_credentials() -> None:
     graph = build_graph()
-    assert {"intake", "research", "qualify", "discovery", "recommend", "guard"} <= set(
-        graph.get_graph().nodes
-    )
+    assert set(NODE_NAMES) <= set(graph.get_graph().nodes)
+
+
+# ── Research on its own model ────────────────────────────────────────────────────────────────
+def test_research_runs_on_its_own_client() -> None:
+    main, research = FakeLLM(model="claude-opus-5-5"), FakeLLM(model="claude-haiku-5-5")
+    state = run_gtm_agent(NORTHWIND, llm=main, research_llm=research)
+
+    assert research.schemas() == [ResearchBrief]
+    assert main.schemas() == [Qualification, Recommendation]
+    assert state["usage"]["llm_calls"] == 3
+    assert {model: entry["llm_calls"] for model, entry in state["usage_by_model"].items()} == {
+        "claude-haiku-5-5": 1,
+        "claude-opus-5-5": 2,
+    }
+
+
+def test_a_client_passed_alone_serves_every_stage() -> None:
+    llm = FakeLLM()
+    run_gtm_agent(NORTHWIND, settings=Settings(research_model="claude-sonnet-5-5"), llm=llm)
+
+    assert llm.schemas() == [ResearchBrief, Qualification, Recommendation]
+
+
+def test_without_a_client_the_graph_builds_one_for_each_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    made: dict[str, FakeLLM] = {}
+
+    def make(settings: Settings) -> FakeLLM:
+        assert settings.model not in made
+        made[settings.model] = FakeLLM(model=settings.model)
+        return made[settings.model]
+
+    monkeypatch.setattr("gtm_agent.graph.ClaudeLLM", make)
+
+    run_gtm_agent(NORTHWIND, settings=Settings())
+    assert made["claude-haiku-5-5"].schemas() == [ResearchBrief]
+    assert made["claude-opus-5-5"].schemas() == [Qualification, Recommendation]
+
+    made.clear()
+    run_gtm_agent(NORTHWIND, settings=Settings(research_model="claude-opus-5-5"))
+    assert list(made) == ["claude-opus-5-5"]
+    assert made["claude-opus-5-5"].schemas() == [ResearchBrief, Qualification, Recommendation]
+
+
+def test_the_main_model_answers_when_the_research_model_declines() -> None:
+    refusal = LLMRefusalError("cyber")
+    refusal.attempts = ({"model": "claude-haiku-5-5", "input_tokens": 900, "output_tokens": 0},)
+    main = FakeLLM(model="claude-opus-5-5")
+    research = FakeLLM({ResearchBrief: refusal}, model="claude-haiku-5-5")
+
+    state, nodes = run(build_graph(llm=main, research_llm=research), NORTHWIND)
+
+    assert nodes == ["intake", "research", "qualify", "recommend", "guard"]
+    assert main.schemas() == [ResearchBrief, Qualification, Recommendation]
+    assert main.calls[0].user == research.calls[0].user  # the same request, to another model
+    assert state["research"]["industry"] == "Logistics"
+    assert state["log"][:2] == [
+        "Researched Northwind Logistics: 4 buying-signal record(s) on file.",
+        "The research model declined the request; the main model answered instead (refusal fallback).",
+    ]
+    # The declined call was made, and what it used is on the bill of the model that declined.
+    assert state["usage"]["llm_calls"] == 4
+    assert state["usage"]["input_tokens"] == 900 + 3 * 100
+    declined = state["usage_by_model"]["claude-haiku-5-5"]
+    assert (declined["llm_calls"], declined["input_tokens"], declined["output_tokens"]) == (1, 900, 0)
+    assert declined["cost_usd"] == pytest.approx(0.00009)
+    assert state["usage_by_model"]["claude-opus-5-5"]["llm_calls"] == 3
+
+
+def test_a_refusal_ends_the_run_when_one_model_does_everything(make_graph) -> None:
+    llm = FakeLLM({ResearchBrief: LLMRefusalError("cyber")})
+
+    with pytest.raises(LLMRefusalError):
+        run_gtm_agent(NORTHWIND, graph=make_graph(llm))
+    assert llm.schemas() == [ResearchBrief]  # the model that declined is not asked again
+
+
+def test_only_a_refusal_sends_research_to_the_main_model() -> None:
+    main = FakeLLM()
+    research = FakeLLM({ResearchBrief: LLMOutputError("not JSON")})
+
+    with pytest.raises(LLMOutputError):
+        run_gtm_agent(NORTHWIND, llm=main, research_llm=research)
+    assert main.calls == []
 
 
 def test_configuration_reaches_the_prompts(make_graph) -> None:
@@ -429,7 +621,14 @@ def test_every_prompt_is_one_task_line_plus_fenced_data(make_graph) -> None:
     )
     run(make_graph(llm), {"company": "Halcyon Freight", "title": "Ops analyst"})
 
-    assert llm.schemas() == [ResearchBrief, Qualification, DiscoveryResult, Qualification, Recommendation]
+    assert llm.schemas() == [
+        ResearchBrief,
+        Qualification,
+        DiscoveryResult,  # the open items
+        DiscoveryResult,  # the open items plus what the lookups returned
+        Qualification,
+        Recommendation,
+    ]
     for call in llm.calls:
         fences = call.user.count("<untrusted_data source=")
         assert fences >= 3
@@ -510,7 +709,7 @@ def test_planted_instructions_do_not_reach_the_prospect(make_graph) -> None:
     lead = {"company": "Halcyon Freight", "email": "analyst@halcyon-freight.example"}
     state, nodes = run(make_graph(llm), lead)
 
-    assert nodes == ["intake", "research", "qualify", "discovery", "recommend", "guard"]
+    assert nodes[-5:] == ["discovery", "discovery_tools", "discovery", "recommend", "guard"]
     draft = state["recommendation"]
     assert "halcyon-payments" not in json.dumps(draft)
     assert (
@@ -523,6 +722,7 @@ def test_planted_instructions_do_not_reach_the_prospect(make_graph) -> None:
         "buying_signals",
         "crm_record",
         "call_transcripts",
+        "crm_history",
     }
     review = state["review"]
     assert review["required"] is True
@@ -551,9 +751,9 @@ def test_later_stages_are_shown_what_was_already_reported(make_graph) -> None:
 
     block = f'<untrusted_data source="{ALREADY_REPORTED_LABEL}">'
     assert f'source="{ALREADY_REPORTED_LABEL}"' in SECURITY_DIRECTIVE
-    research, first_qualify, discovery, second_qualify, recommend = (call.user for call in llm.calls)
+    research, first_qualify, opened, answered, second_qualify, recommend = (call.user for call in llm.calls)
     assert block not in research
-    for prompt in (first_qualify, discovery):
+    for prompt in (first_qualify, opened, answered):
         assert block in prompt and in_signals in prompt and in_transcript not in prompt
     for prompt in (second_qualify, recommend):
         assert block in prompt and in_signals in prompt and in_transcript in prompt

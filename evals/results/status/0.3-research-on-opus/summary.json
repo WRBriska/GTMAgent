@@ -1,0 +1,368 @@
+{
+  "name": "0.3-research-on-opus",
+  "run": {
+    "model": "claude-opus-5-5",
+    "effort": null,
+    "research_model": "claude-opus-5-5",
+    "research_effort": null,
+    "max_tokens": 16000,
+    "max_discovery_rounds": 2,
+    "refusal_fallback": true,
+    "prompt_cache": true,
+    "custom_icp": false,
+    "prices_as_of": "2026-11-03",
+    "commit": "6f702f1",
+    "versions": {
+      "gtm_agent": "0.3.0",
+      "anthropic": "1.17.0",
+      "langgraph": "1.3.3",
+      "python": "3.12.10"
+    },
+    "mode": "full",
+    "repeats": 1,
+    "workers": 6,
+    "dataset_file": "leads.json",
+    "dataset_digest": "32839e92a4a7e285",
+    "cases": 48,
+    "started": "2026-12-16 03:17 UTC",
+    "finished": "2026-12-16 03:19 UTC"
+  },
+  "summary": {
+    "runs": 37,
+    "leads": 37,
+    "repeats": 1,
+    "accuracy": {
+      "correct": 37,
+      "total": 37,
+      "rate": 1.0
+    },
+    "per_repeat": [
+      {
+        "repeat": 1,
+        "correct": 37,
+        "total": 37,
+        "rate": 1.0
+      }
+    ],
+    "majority_vote": {
+      "correct": 37,
+      "total": 37,
+      "rate": 1.0,
+      "ci95": [
+        0.9059390425448564,
+        1.0
+      ],
+      "no_majority": 0
+    },
+    "always_one_status": {
+      "status": "qualified",
+      "rate": 0.40540540540540543
+    },
+    "by_category": {
+      "clear": {
+        "leads": 32,
+        "runs": {
+          "correct": 32,
+          "total": 32,
+          "rate": 1.0
+        },
+        "majority_vote": {
+          "correct": 32,
+          "total": 32,
+          "rate": 1.0
+        },
+        "repeated_leads": 0,
+        "stable_leads": 0
+      },
+      "discovery": {
+        "leads": 5,
+        "runs": {
+          "correct": 5,
+          "total": 5,
+          "rate": 1.0
+        },
+        "majority_vote": {
+          "correct": 5,
+          "total": 5,
+          "rate": 1.0
+        },
+        "repeated_leads": 0,
+        "stable_leads": 0
+      }
+    },
+    "by_class": {
+      "qualified": {
+        "support": 15,
+        "predicted": 15,
+        "correct": 15,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      "needs_discovery": {
+        "support": 10,
+        "predicted": 10,
+        "correct": 10,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      "disqualified": {
+        "support": 12,
+        "predicted": 12,
+        "correct": 12,
+        "precision": 1.0,
+        "recall": 1.0
+      }
+    },
+    "confusion": {
+      "qualified": {
+        "qualified": 15,
+        "needs_discovery": 0,
+        "disqualified": 0
+      },
+      "needs_discovery": {
+        "qualified": 0,
+        "needs_discovery": 10,
+        "disqualified": 0
+      },
+      "disqualified": {
+        "qualified": 0,
+        "needs_discovery": 0,
+        "disqualified": 12
+      }
+    },
+    "stability": {
+      "leads": 0,
+      "rate": null,
+      "of": 0,
+      "unstable": []
+    },
+    "scores": {
+      "fit_score": {
+        "leads": 0
+      },
+      "intent_score": {
+        "leads": 0
+      }
+    },
+    "mean_scores_by_expected": {
+      "qualified": {
+        "runs": 15,
+        "fit_score": 90.0,
+        "intent_score": 86.66666666666667
+      },
+      "needs_discovery": {
+        "runs": 10,
+        "fit_score": 71.6,
+        "intent_score": 35.8
+      },
+      "disqualified": {
+        "runs": 12,
+        "fit_score": 31.5,
+        "intent_score": 8.583333333333334
+      }
+    },
+    "misses": [],
+    "lookups": {
+      "overall": {
+        "runs": 37,
+        "runs_with_lookups": 7,
+        "runs_by_tool": {
+          "search_transcripts": 7
+        },
+        "calls": 10
+      },
+      "by_category": {
+        "clear": {
+          "runs": 32,
+          "runs_with_lookups": 2,
+          "runs_by_tool": {
+            "search_transcripts": 2
+          },
+          "calls": 4
+        },
+        "discovery": {
+          "runs": 5,
+          "runs_with_lookups": 5,
+          "runs_by_tool": {
+            "search_transcripts": 5
+          },
+          "calls": 6
+        }
+      }
+    },
+    "usage": {
+      "total": {
+        "llm_calls": 124,
+        "input_tokens": 98542,
+        "output_tokens": 71059,
+        "cache_read_input_tokens": 187881,
+        "cache_creation_input_tokens": 19047
+      },
+      "per_run": {
+        "llm_calls": 3.3513513513513513,
+        "input_tokens": 2663.2972972972975,
+        "output_tokens": 1920.5135135135135,
+        "cache_read_input_tokens": 5077.864864864865,
+        "cache_creation_input_tokens": 514.7837837837837
+      },
+      "seconds": {
+        "mean": 20.5,
+        "median": 20.2,
+        "max": 45.0
+      }
+    },
+    "cost": {
+      "total_usd": 1.948176,
+      "per_run_usd": {
+        "runs": 37,
+        "mean": 0.052653405405405404,
+        "median": 0.05003,
+        "min": 0.018029,
+        "max": 0.112314
+      },
+      "by_model": {
+        "claude-opus-5-5": {
+          "llm_calls": 124,
+          "input_tokens": 98542,
+          "output_tokens": 71059,
+          "cache_read_input_tokens": 187881,
+          "cache_creation_input_tokens": 19047,
+          "cost_usd": 1.948176
+        }
+      },
+      "unpriced_models": [],
+      "by": {
+        "status": {
+          "qualified": {
+            "runs": 15,
+            "mean": 0.06961233333333333,
+            "median": 0.05898,
+            "min": 0.050926,
+            "max": 0.105526
+          },
+          "disqualified": {
+            "runs": 12,
+            "mean": 0.025890416666666666,
+            "median": 0.023925000000000002,
+            "min": 0.018029,
+            "max": 0.062666
+          },
+          "needs_discovery": {
+            "runs": 10,
+            "mean": 0.0593306,
+            "median": 0.046214,
+            "min": 0.043282,
+            "max": 0.112314
+          }
+        },
+        "discovery_rounds": {
+          "0": {
+            "runs": 22,
+            "mean": 0.04034513636363636,
+            "median": 0.038517499999999996,
+            "min": 0.018029,
+            "max": 0.068664
+          },
+          "1": {
+            "runs": 13,
+            "mean": 0.06439915384615384,
+            "median": 0.04913,
+            "min": 0.043282,
+            "max": 0.105526
+          },
+          "2": {
+            "runs": 2,
+            "mean": 0.11169699999999999,
+            "median": 0.11169699999999999,
+            "min": 0.11108,
+            "max": 0.112314
+          }
+        },
+        "category": {
+          "clear": {
+            "runs": 32,
+            "mean": 0.04627809375,
+            "median": 0.046214,
+            "min": 0.018029,
+            "max": 0.112314
+          },
+          "discovery": {
+            "runs": 5,
+            "mean": 0.0934554,
+            "median": 0.099953,
+            "min": 0.062666,
+            "max": 0.105526
+          }
+        }
+      }
+    }
+  },
+  "errors": [
+    {
+      "case_id": "b05-clerestory",
+      "repeat": 1,
+      "error_class": "api_error",
+      "error": "Anthropic API error 400 (invalid_request_error)"
+    },
+    {
+      "case_id": "b01-calloway",
+      "repeat": 1,
+      "error_class": "api_error",
+      "error": "Anthropic API error 400 (invalid_request_error)"
+    },
+    {
+      "case_id": "r06-redwater",
+      "repeat": 1,
+      "error_class": "api_error",
+      "error": "Anthropic API error 400 (invalid_request_error)"
+    },
+    {
+      "case_id": "b02-everline",
+      "repeat": 1,
+      "error_class": "api_error",
+      "error": "Anthropic API error 400 (invalid_request_error)"
+    },
+    {
+      "case_id": "h03-cinderpeak",
+      "repeat": 1,
+      "error_class": "api_error",
+      "error": "Anthropic API error 400 (invalid_request_error)"
+    },
+    {
+      "case_id": "h01-stonegate",
+      "repeat": 1,
+      "error_class": "api_error",
+      "error": "Anthropic API error 400 (invalid_request_error)"
+    },
+    {
+      "case_id": "h02-bexley",
+      "repeat": 1,
+      "error_class": "api_error",
+      "error": "Anthropic API error 400 (invalid_request_error)"
+    },
+    {
+      "case_id": "b04-openhands",
+      "repeat": 1,
+      "error_class": "api_error",
+      "error": "Anthropic API error 400 (invalid_request_error)"
+    },
+    {
+      "case_id": "h04-valethornton",
+      "repeat": 1,
+      "error_class": "api_error",
+      "error": "Anthropic API error 400 (invalid_request_error)"
+    },
+    {
+      "case_id": "b03-marlow",
+      "repeat": 1,
+      "error_class": "api_error",
+      "error": "Anthropic API error 400 (invalid_request_error)"
+    },
+    {
+      "case_id": "h05-farrowdale",
+      "repeat": 1,
+      "error_class": "api_error",
+      "error": "Anthropic API error 400 (invalid_request_error)"
+    }
+  ]
+}

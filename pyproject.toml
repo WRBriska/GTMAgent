@@ -1,11 +1,14 @@
 [build-system]
-requires = ["setuptools>=68"]
+# 77 is the first release that reads the SPDX `license` expression below.
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "gtm-agent"
 description = "A LangGraph + Claude go-to-market agent: research, qualify, discover, recommend."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dynamic = ["version"]
 dependencies = [
@@ -13,14 +16,25 @@ dependencies = [
     # on 1.x only, so the cap stays until 2.x has had the same check.
     "anthropic>=1.4,<2",
     "langgraph>=1.2",
+    # The API package only: spans are no-ops until a tracer provider is registered. The SDK
+    # that exports them is in the `tracing` extra.
+    "opentelemetry-api>=1.20,<2",
     "pydantic>=2.7",
     "python-dotenv>=1.0",
 ]
 
 [project.optional-dependencies]
+# What `--trace` and gtm_agent.setup_tracing() need to export spans.
+tracing = [
+    "opentelemetry-sdk>=1.20,<2",
+    "opentelemetry-exporter-otlp-proto-http>=1.20,<2",
+]
 dev = [
+    "mypy>=2.3",
     "pytest>=8",
     "ruff>=0.6",
+    # The tests read spans back from the SDK's in-memory exporter.
+    "opentelemetry-sdk>=1.20,<2",
 ]
 
 [project.scripts]
@@ -36,6 +50,13 @@ version = { attr = "gtm_agent.__version__" }
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-q"
+
+[tool.mypy]
+# The package, the evals and the entry point, in strict mode. The tests are not checked: many
+# of them pass a wrong type on purpose, to see it rejected.
+files = ["gtm_agent", "evals", "main.py"]
+strict = true
+warn_unreachable = true
 
 [tool.ruff]
 line-length = 110

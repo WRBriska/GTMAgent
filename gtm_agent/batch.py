@@ -8,6 +8,7 @@ or JSON file.
 
 from __future__ import annotations
 
+import contextvars
 import csv
 import json
 import os
@@ -21,6 +22,7 @@ from typing import Any
 
 import anthropic
 
+from . import tracing
 from .config import Settings
 from .errors import ConfigError, describe_error
 from .graph import forget_thread, resolve_graph, run_gtm_agent
@@ -93,13 +95,14 @@ def run_batch(
     settings: Settings | None = None,
     provider: AccountDataProvider | None = None,
     llm: StructuredLLM | None = None,
+    research_llm: StructuredLLM | None = None,
 ) -> list[BatchResult]:
     """Run every lead and return one :class:`BatchResult` per lead, in input order.
 
     Args:
         leads: The leads to work.
         graph: A graph from :func:`gtm_agent.build_graph`. Built from ``settings``,
-            ``provider`` and ``llm`` when omitted.
+            ``provider``, ``llm`` and ``research_llm`` when omitted.
         max_workers: How many leads run at once. Lower it if the API rate-limits you.
         on_result: Called in the calling thread as each lead finishes, in completion order.
 
@@ -108,7 +111,7 @@ def run_batch(
     """
     if max_workers < 1:
         raise ValueError("max_workers must be at least 1.")
-    graph = resolve_graph(graph, settings, provider, llm)
+    graph = resolve_graph(graph, settings, provider, llm, research_llm)
     items = list(leads)
     batch_id = uuid.uuid4().hex[:12]
     stop = threading.Event()
@@ -137,24 +140,31 @@ def run_batch(
         return result
 
     results: list[BatchResult | None] = [None] * len(items)
-    pool = ThreadPoolExecutor(
-        max_workers=min(max_workers, max(1, len(items))), thread_name_prefix="gtm-batch"
-    )
-    try:
-        futures = [pool.submit(_run, index, lead) for index, lead in enumerate(items)]
-        for future in as_completed(futures):
-            result = future.result()
-            results[result.index] = result
-            if on_result is not None:
-                on_result(result)
-    except BaseException:
-        # Interrupted (Ctrl+C) or the callback raised: start nothing new and don't wait for the queue.
-        stop_reason.append("the batch was interrupted.")
-        stop.set()
-        pool.shutdown(wait=False, cancel_futures=True)
-        raise
-    pool.shutdown(wait=True)
-    return [result for result in results if result is not None]
+    workers = min(max_workers, max(1, len(items)))
+    pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="gtm-batch")
+    described = {"gtm.batch.leads": len(items), "gtm.batch.workers": workers}
+    with tracing.span(tracing.BATCH_SPAN, described) as batch_span:
+        try:
+            # Each lead runs in a copy of this context, so its run span is a child of the batch's.
+            futures = [
+                pool.submit(contextvars.copy_context().run, _run, index, lead)
+                for index, lead in enumerate(items)
+            ]
+            for future in as_completed(futures):
+                result = future.result()
+                results[result.index] = result
+                if on_result is not None:
+                    on_result(result)
+        except BaseException:
+            # Interrupted (Ctrl+C) or the callback raised: start nothing new and don't wait for the queue.
+            stop_reason.append("the batch was interrupted.")
+            stop.set()
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+        pool.shutdown(wait=True)
+        finished = [result for result in results if result is not None]
+        batch_span.set_attribute("gtm.batch.failed", sum(not result.ok for result in finished))
+        return finished
 
 
 def rank_results(results: Iterable[BatchResult]) -> list[BatchResult]:
@@ -172,8 +182,9 @@ def rank_results(results: Iterable[BatchResult]) -> list[BatchResult]:
         score = _as_int(qualification.get("fit_score")) + _as_int(qualification.get("intent_score"))
         return (
             0,
-            _STATUS_ORDER.get(qualification.get("status"), len(_STATUS_ORDER)),
-            _PRIORITY_ORDER.get(recommendation.get("priority"), len(_PRIORITY_ORDER)),
+            # str(): a value that is no status or priority at all sorts last, like an unknown one.
+            _STATUS_ORDER.get(str(qualification.get("status")), len(_STATUS_ORDER)),
+            _PRIORITY_ORDER.get(str(recommendation.get("priority")), len(_PRIORITY_ORDER)),
             -score,
             result.index,
         )

@@ -5,13 +5,17 @@ Examples
     python main.py                                    # the Northwind Logistics sample lead
     python main.py --company "BrightWave Health" --contact "Dana Cole" --title "VP Ops"
     python main.py --company "Halcyon Freight"        # sample with planted prompt injections
+    python main.py --company "Lumen Dental Group" --data examples/accounts.json --ask
+                                                      # let discovery put questions to you
     python main.py --batch examples/leads.csv         # run a file of leads and rank them
     python main.py --company "Acme" --data examples/accounts.json --format markdown --output acme.md
+    python main.py --trace                            # also print a line per span of the run
     python main.py --list                             # show the available sample accounts
 
 The report goes to standard output (or ``--output``); progress goes to standard error, so
-``--format json`` can be piped. Exit status is 0 on success and 1 on failure; a batch fails if
-any lead in it failed.
+``--format json`` can be piped. With ``--ask``, discovery's questions are put on standard error
+and the answers are read from standard input, one line each. Exit status is 0 on success and 1
+on failure; a batch fails if any lead in it failed.
 
 Credentials come from ``ant auth login`` or ``ANTHROPIC_API_KEY`` (a ``.env`` file works).
 """
@@ -27,12 +31,12 @@ from typing import Any
 
 import anthropic
 
-from . import __version__, config, mock_data, report
+from . import __version__, config, mock_data, report, tracing
 from .batch import DEFAULT_WORKERS, BatchResult, load_leads, run_batch
 from .config import Settings
 from .errors import ConfigError, GTMAgentError, describe_error
 from .graph import build_graph, run_gtm_agent
-from .llm import ClaudeLLM, StructuredLLM
+from .llm import ClaudeLLM, StructuredLLM, stage_clients
 from .tools import MockProvider
 
 # Used when no lead is given on the command line.
@@ -69,6 +73,11 @@ def build_parser() -> argparse.ArgumentParser:
     lead.add_argument("--email", help="Contact e-mail address.")
     lead.add_argument("--source", help="Lead source, such as 'Inbound demo request'.")
     lead.add_argument("--thread-id", help="Name for the run in the checkpointer. Default: a private one.")
+    lead.add_argument(
+        "--ask",
+        action="store_true",
+        help="Let discovery put questions to you here when the records cannot answer an open item.",
+    )
 
     batch = parser.add_argument_group("batch")
     batch.add_argument(
@@ -88,6 +97,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     setup.add_argument("--icp-file", metavar="FILE", help="Text file with your ideal customer profile.")
     setup.add_argument("--model", help="Claude model id. Overrides GTM_MODEL.")
+    setup.add_argument(
+        "--research-model",
+        metavar="MODEL",
+        help="Claude model id for the research step. Overrides GTM_RESEARCH_MODEL.",
+    )
 
     output = parser.add_argument_group("output")
     output.add_argument(
@@ -97,11 +111,23 @@ def build_parser() -> argparse.ArgumentParser:
         "--output", metavar="FILE", help="Write the report to FILE instead of standard output."
     )
     output.add_argument("--quiet", action="store_true", help="No progress lines on standard error.")
+    output.add_argument(
+        "--trace",
+        nargs="?",
+        const=tracing.EXPORTERS[0],
+        choices=tracing.EXPORTERS,
+        metavar="EXPORTER",
+        help=(
+            "Export OpenTelemetry spans of the run (names, timing, token counts and cost; no lead or "
+            "model text). 'console', the default, prints a line per span on standard error; 'otlp' "
+            f"sends them to an OTLP/HTTP endpoint. Overrides {tracing.ENV_VAR}."
+        ),
+    )
     return parser
 
 
 def _make_llm(settings: Settings) -> StructuredLLM:
-    """Build the model client. The one place the CLI needs credentials."""
+    """Build a model client for ``settings.model``. The one place the CLI needs credentials."""
     if not config.has_credentials():
         raise ConfigError(config.NO_CREDENTIALS)
     return ClaudeLLM(settings)
@@ -117,6 +143,42 @@ def _use_utf8_streams() -> None:
 def _progress(enabled: bool, message: str) -> None:
     if enabled:
         print(message, file=sys.stderr, flush=True)
+
+
+def _models(settings: Settings) -> str:
+    """The models a run uses, for the progress line."""
+    if settings.research_model == settings.model:
+        return f"model={settings.model}"
+    return f"model={settings.model}, research={settings.research_model}"
+
+
+def _ask_on_terminal(question: dict[str, Any]) -> str | None:
+    """Put one of discovery's questions to whoever is at the terminal, and return what they type.
+
+    An empty line, or no more input, means there is no answer. The prompt goes to standard
+    error whatever ``--quiet`` says: it is a question, not progress.
+    """
+    # A terminal echoes the Enter that ends the answer. Piped input does not, and input that
+    # ends without a newline never had one, so in both cases the prompt's line is finished here.
+    try:
+        echoed = sys.stdin.isatty()
+    except (AttributeError, OSError, ValueError):
+        echoed = False
+    account = question.get("account") or "this account"
+    print(
+        f"\n  ? A question about {account}. The model wrote it after reading account data, "
+        "so any link in it has been defanged:",
+        file=sys.stderr,
+    )
+    print(f"      {question.get('question', '')}", file=sys.stderr)
+    print("    Your answer (Enter for none): ", end="", file=sys.stderr, flush=True)
+    try:
+        line = sys.stdin.readline()
+    except (OSError, ValueError):
+        line = ""
+    if not (echoed and line.endswith("\n")):
+        print(file=sys.stderr)
+    return line.strip() or None
 
 
 def _lead_from_args(args: argparse.Namespace) -> dict[str, Any]:
@@ -153,13 +215,19 @@ def _run_single(args: argparse.Namespace, graph: Any, settings: Settings) -> int
     verbose = not args.quiet
     lead = _lead_from_args(args)
     name = lead.get("company") or lead.get("domain")
-    _progress(verbose, f"Running GTM agent on '{name}' (model={settings.model})…")
+    _progress(verbose, f"Running GTM agent on '{name}' ({_models(settings)})…")
 
     def on_update(_node: str, update: dict[str, Any]) -> None:
         for line in update.get("log") or []:
             _progress(verbose, f"  · {line}")
 
-    state = run_gtm_agent(lead, thread_id=args.thread_id, graph=graph, on_update=on_update)
+    state = run_gtm_agent(
+        lead,
+        thread_id=args.thread_id,
+        graph=graph,
+        on_update=on_update,
+        on_question=_ask_on_terminal if args.ask else None,
+    )
     renderer = {"text": report.render_text, "json": report.render_json, "markdown": report.render_markdown}
     _emit(renderer[args.format](state), args.output, verbose=verbose)
     return 0
@@ -172,7 +240,7 @@ def _run_batch(args: argparse.Namespace, graph: Any, settings: Settings) -> int:
     _progress(
         verbose,
         f"Running GTM agent on {total} lead(s) from {args.batch} "
-        f"(model={settings.model}, workers={args.workers})…",
+        f"({_models(settings)}, workers={args.workers})…",
     )
     finished = 0
 
@@ -204,14 +272,21 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             parser.error(
                 f"--batch reads its leads from the file; remove {', '.join(clashing).replace('_', '-')}."
             )
+        if args.ask:
+            parser.error("--ask puts questions to one person about one lead; remove it or --batch.")
     if args.workers < 1:
         parser.error("--workers must be at least 1.")
 
     settings = Settings.from_env().with_overrides(
         model=args.model,
+        research_model=args.research_model,
         icp=config.read_icp_file(args.icp_file) if args.icp_file else None,
     )
-    graph = build_graph(settings=settings, provider=provider, llm=_make_llm(settings))
+    llm, research_llm = stage_clients(settings, _make_llm)
+    exporter = args.trace or tracing.exporter_from_env()
+    if exporter:
+        tracing.setup_tracing(exporter)
+    graph = build_graph(settings=settings, provider=provider, llm=llm, research_llm=research_llm)
     return _run_batch(args, graph, settings) if args.batch else _run_single(args, graph, settings)
 
 

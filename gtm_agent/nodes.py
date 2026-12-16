@@ -4,33 +4,45 @@ Each node reads from :class:`~gtm_agent.state.GTMState`, calls the account-data 
 the model, and returns a partial state update. Nodes hold no per-run state, so one
 :class:`GTMNodes` (and the graph built from it) can serve many runs at once.
 
+Research has its own model client. Distilling records into a brief is extraction, which a
+small model does at a fraction of the price; the verdict, discovery and the draft stay on the
+main model, and qualification reads the raw records next to the brief.
+
 Everything a node puts in a prompt goes through :func:`gtm_agent.security.untrusted_block`,
 including what earlier stages wrote: a summary distilled from poisoned notes is not more
 trustworthy than the notes.
+
+Discovery is the one stage where the model chooses what to read. It is a conversation: the
+``discovery`` node takes the model's turns, and ``discovery_tools`` runs the lookups the model
+asked for in between. The conversation is kept in the state, so a run can stop and continue
+between any two steps of it. One of the tools asks a person: ``discovery_tools`` then
+interrupts the run, and the run goes on from there once it is resumed with the answer.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
-from langgraph.types import Overwrite
+from langgraph.types import Overwrite, interrupt
 from pydantic import BaseModel
 
-from . import prompts, security
+from . import discovery as lookups
+from . import pricing, prompts, security, tracing
 from .config import Settings
-from .errors import LeadValidationError
-from .llm import StructuredLLM, validate_output
+from .errors import LeadValidationError, LLMRefusalError
+from .llm import LLMResult, LLMTurn, StructuredLLM, ToolSpec, tool_calls_in, validate_output
 from .schemas import DiscoveryResult, Qualification, Recommendation, ResearchBrief
 from .state import GTMState, merge_usage
 from .tools import Toolkit, ToolResult
 
 _LOG_ACTION_WIDTH = 160
-_NO_TRANSCRIPTS_SUMMARY = (
-    "No call transcripts are on file for this account, so none of the open items could be "
-    "answered from existing evidence."
+_NOTHING_ON_FILE_SUMMARY = (
+    "Nothing is on file for this account beyond its current CRM record: no call transcripts and "
+    "no CRM history. None of the open items could be answered from existing evidence."
 )
+_NO_ACCOUNT_NAME = "this account"
 
 
 def _identifier(lead: Mapping[str, Any]) -> str:
@@ -82,68 +94,162 @@ def _merge_answers(
 
 
 class _Notes:
-    """What one node adds to the append-only channels: log lines, security events, usage."""
+    """What one node adds to the append-only channels: log lines, security events, usage.
 
-    def __init__(self, stage: str) -> None:
+    ``known`` holds the security events the run already has. Discovery reads the same records
+    more than once (to see what is on file, then for each lookup, then again next round), and
+    what the sanitizer found in them is worth recording once.
+    """
+
+    def __init__(self, stage: str, known: Iterable[Mapping[str, str]] = ()) -> None:
         self.stage = stage
         self.log: list[str] = []
         self.events: list[dict[str, str]] = []
         self.usage: dict[str, int] = {}
+        self.by_model: dict[str, dict[str, Any]] = {}
+        self._known = [dict(event) for event in known]
 
     def sanitized(self, source: str, flags: list[str]) -> None:
-        """Record what the sanitizer changed in ``source``."""
-        if not flags:
+        """Record what the sanitizer changed in ``source``, unless the run already has it on record."""
+        events = [
+            event
+            for event in security.sanitizer_events(self.stage, source, flags)
+            if event not in self._known and event not in self.events
+        ]
+        if not events:
             return
-        self.events.extend(security.sanitizer_events(self.stage, source, flags))
-        if security.REVIEW_FLAGS.intersection(flags):
-            self.log.append(f"[!] Sanitized suspicious content in {source}: {', '.join(flags)}.")
+        self.events.extend(events)
+        found = [event["detail"] for event in events]
+        if security.REVIEW_FLAGS.intersection(found):
+            self.log.append(f"[!] Sanitized suspicious content in {source}: {', '.join(found)}.")
         else:
-            self.log.append(f"Cleaned up {source}: {', '.join(flags)}.")
+            self.log.append(f"Cleaned up {source}: {', '.join(found)}.")
 
     def tool(self, result: ToolResult) -> ToolResult:
         self.sanitized(result.source, result.flags)
         return result
 
+    def spent(self, usage: Mapping[str, int], attempts: Iterable[Mapping[str, Any]]) -> None:
+        """Add one model call: its summed ``usage``, and each of its ``attempts`` under its model."""
+        self.usage = merge_usage(self.usage, usage)
+        for attempt in attempts:
+            model, entry = pricing.attempt_record(attempt)
+            self.by_model = pricing.merge_usage_by_model(self.by_model, {model: entry})
+
     def update(self, headline: str | None = None) -> dict[str, Any]:
-        """The node's contribution to ``log``, ``security_events`` and ``usage``."""
+        """The node's contribution to ``log``, ``security_events``, ``usage`` and ``usage_by_model``."""
         log = [headline, *self.log] if headline else list(self.log)
-        return {"log": log, "security_events": self.events, "usage": self.usage}
+        return {
+            "log": log,
+            "security_events": self.events,
+            "usage": self.usage,
+            "usage_by_model": self.by_model,
+        }
 
 
 class GTMNodes:
     """The pipeline's nodes and routers, bound to one configuration."""
 
-    def __init__(self, settings: Settings, toolkit: Toolkit, llm: StructuredLLM) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        toolkit: Toolkit,
+        llm: StructuredLLM,
+        research_llm: StructuredLLM | None = None,
+    ) -> None:
         self.settings = settings
         self.toolkit = toolkit
         self.llm = llm
+        # The research step's client. The same object as ``llm`` when one model does everything.
+        self.research_llm = research_llm if research_llm is not None else llm
         self._research_system = prompts.research_system()
         self._qualify_system = prompts.qualify_system(settings.icp)
         self._discovery_system = prompts.discovery_system()
         self._recommend_system = prompts.recommend_system(settings.icp, settings.allowed_link_domains)
 
-    def _ask(self, notes: _Notes, system: str, user: str, schema: type[BaseModel]) -> dict[str, Any]:
+    def _ask(
+        self,
+        notes: _Notes,
+        system: str,
+        user: str,
+        schema: type[BaseModel],
+        *,
+        llm: StructuredLLM | None = None,
+    ) -> dict[str, Any]:
         """Run one model call and return its output without ``manipulation_attempts``.
 
         The attempts the model reported become security events. The output is validated here as
         well as in the model client, so the nodes can rely on its shape whichever
-        :class:`~gtm_agent.llm.StructuredLLM` was injected.
+        :class:`~gtm_agent.llm.StructuredLLM` was injected. ``llm`` is the client to ask; the
+        main one unless given.
         """
-        result = self.llm.extract(system, user, schema)
-        output = validate_output(schema, result.output)
+        result = (llm if llm is not None else self.llm).extract(system, user, schema)
+        output = self._accept(notes, schema, result.output)
+        self._account(notes, result)
+        return output
+
+    def _research_brief(self, notes: _Notes, user: str) -> dict[str, Any]:
+        """Ask the research model for the brief, and the main model if the research model declines.
+
+        The API re-runs a declined request on another model only for some models, and a small
+        research model may not be one of them. Account notes are outside text and can trip a
+        safety classifier, so without this a run could fail at its first step on an account
+        the main model would have handled. What the declined call used is still counted.
+        """
+        if self.research_llm is self.llm:
+            return self._ask(notes, self._research_system, user, ResearchBrief)
+        try:
+            return self._ask(notes, self._research_system, user, ResearchBrief, llm=self.research_llm)
+        except LLMRefusalError as declined:
+            notes.spent(pricing.call_usage(declined.attempts), declined.attempts)
+            notes.log.append(
+                "The research model declined the request; the main model answered instead (refusal fallback)."
+            )
+            return self._ask(notes, self._research_system, user, ResearchBrief)
+
+    def _converse(
+        self,
+        notes: _Notes,
+        system: str,
+        messages: Sequence[Mapping[str, Any]],
+        tools: Sequence[ToolSpec],
+        schema: type[BaseModel],
+        *,
+        allow_tools: bool,
+    ) -> tuple[LLMTurn, dict[str, Any] | None]:
+        """Run one turn of a tool-using conversation.
+
+        Returns the turn and, when the model answered instead of calling a tool, its output
+        handled as :meth:`_ask` handles one.
+        """
+        turn = self.llm.converse(system, messages, tools, schema, allow_tools=allow_tools)
+        output = None if turn.tool_calls else self._accept(notes, schema, turn.output)
+        self._account(notes, turn)
+        return turn, output
+
+    @staticmethod
+    def _accept(notes: _Notes, schema: type[BaseModel], raw: Any) -> dict[str, Any]:
+        """Validate a stage output and move the attempts the model reported into the security events."""
+        output = validate_output(schema, raw)
         reported = security.model_events(notes.stage, output.pop("manipulation_attempts", None))
         if reported:
             notes.events.extend(reported)
             notes.log.append(
                 f"[!] Model reported {len(reported)} manipulation attempt(s) in the {notes.stage} inputs."
             )
+        return output
+
+    @staticmethod
+    def _account(notes: _Notes, result: LLMResult | LLMTurn) -> None:
+        """Add a model call's usage to the node's notes, and say so if a fallback model answered."""
         if result.fallback_used:
             notes.log.append(
                 f"The primary model declined the {notes.stage} request; "
                 f"{result.model or 'a fallback model'} answered instead (refusal fallback)."
             )
-        notes.usage = merge_usage(notes.usage, result.usage)
-        return output
+        # A client that does not list its attempts made one, on the model it names.
+        attempts = getattr(result, "attempts", None) or ({"model": result.model, **result.usage},)
+        notes.spent(result.usage, attempts)
 
     # ── Nodes ────────────────────────────────────────────────────────────────────────────────
     def intake(self, state: GTMState) -> dict[str, Any]:
@@ -163,17 +269,24 @@ class GTMNodes:
         notes.sanitized("lead input", flags)
         return {
             "lead": lead,
+            "ask_human": bool(state.get("ask_human")),
             "research": {},
             "qualification": {},
             "discovery": {},
             "recommendation": {},
             "review": {},
             "discovery_rounds": 0,
+            "discovery_messages": [],
+            "discovery_toolset": [],
+            "pending_question": "",
             "stage": "intake",
             # Overwrite bypasses the append/sum reducers, so a reused thread starts clean.
             "log": Overwrite(notes.log),
             "security_events": Overwrite(notes.events),
+            "discovery_lookups": Overwrite([]),
+            "questions_asked": Overwrite([]),
             "usage": Overwrite({}),
+            "usage_by_model": Overwrite({}),
         }
 
     def research(self, state: GTMState) -> dict[str, Any]:
@@ -192,7 +305,7 @@ class GTMNodes:
             (signals.source, signals.data),
             (crm.source, crm.data),
         )
-        brief = self._ask(notes, self._research_system, user, ResearchBrief)
+        brief = self._research_brief(notes, user)
 
         research = {
             **brief,
@@ -225,50 +338,178 @@ class GTMNodes:
         return {"qualification": verdict, "stage": "qualify", **notes.update(headline)}
 
     def discovery(self, state: GTMState) -> dict[str, Any]:
-        """Answer the qualifier's open questions from call transcripts."""
-        notes = _Notes("discovery")
-        transcripts = notes.tool(self.toolkit.get_call_transcripts(_identifier(state["lead"])))
+        """Take the model's next turn in the discovery conversation.
+
+        The first turn of a round opens the conversation: it checks what is on file for the
+        account, offers the tools that have something to return, and shows the model the open
+        items. Each turn then either asks for lookups, which ``discovery_tools`` runs before
+        the model's next turn, or reports what was captured, which ends the round. With nothing
+        on file and nobody to ask there is nothing to do, and the round ends without a model
+        call.
+        """
+        notes = _Notes("discovery", state.get("security_events", []))
         missing = list(state.get("qualification", {}).get("missing_info", []))
         prior = list(state.get("discovery", {}).get("captured", []))
         rounds = state.get("discovery_rounds", 0) + 1
+        messages = list(state.get("discovery_messages") or [])
+        offered = list(state.get("discovery_toolset") or [])
 
-        if not transcripts.data:
-            # Nothing to search, so nothing to ask the model.
-            discovery = {
-                "captured": prior,
-                "open_questions": missing,
-                "summary": _NO_TRANSCRIPTS_SUMMARY,
-                "new_answers": 0,
+        if not messages:
+            offered, opening = self._open_discovery(notes, state, missing, prior)
+            if not offered:
+                nothing = {"captured": [], "open_questions": missing, "summary": _NOTHING_ON_FILE_SUMMARY}
+                headline = (
+                    f"Discovery round {rounds}: nothing on file to look through; "
+                    f"{len(missing)} item(s) still open."
+                )
+                return self._close_discovery(notes, rounds, prior, nothing, headline)
+            messages = [{"role": "user", "content": opening}]
+
+        # On the last turn the round allows, the model has to answer with what it has.
+        allow_tools = lookups.turns_taken(messages) + 1 < lookups.MAX_TURNS
+        turn, result = self._converse(
+            notes,
+            self._discovery_system,
+            messages,
+            lookups.specs(offered),
+            DiscoveryResult,
+            allow_tools=allow_tools,
+        )
+        messages.append(turn.message)
+        if result is None:
+            # A question for a person is put in the state as well, so that a run which stops to
+            # wait for the answer says what it is waiting for.
+            ask = lookups.question_to_ask(turn.tool_calls, offered, self._questions_left(state))
+            return {
+                "discovery_messages": messages,
+                "discovery_toolset": offered,
+                "pending_question": lookups.question_of(ask) if ask is not None else "",
+                "stage": "discovery",
+                **notes.update(),
             }
-            headline = (
-                f"Discovery round {rounds}: no call transcripts on file; {len(missing)} item(s) still open."
-            )
-        else:
-            user = "Capture every answer supported by the evidence and list what remains open.\n\n" + _fence(
+        return self._close_discovery(notes, rounds, prior, result)
+
+    def _questions_left(self, state: GTMState) -> int:
+        """How many more questions this run may put to a person. Zero in a run that may not ask."""
+        if not state.get("ask_human"):
+            return 0
+        return max(0, self.settings.max_human_questions - len(state.get("questions_asked") or []))
+
+    def _open_discovery(
+        self, notes: _Notes, state: GTMState, missing: list[Any], prior: list[dict[str, Any]]
+    ) -> tuple[list[str], str]:
+        """See what is on file for the account. Returns the tools to offer and the opening message.
+
+        Both sources are read here whichever tools the model goes on to call, so what the
+        sanitizer finds in them is on record either way.
+        """
+        ident = _identifier(state["lead"])
+        transcripts = notes.tool(self.toolkit.get_call_transcripts(ident))
+        history = notes.tool(self.toolkit.get_crm_history(ident))
+        on_file = {
+            "call_transcript_passages": len(transcripts.data),
+            "crm_history_entries": history.data["entries_on_file"],
+        }
+        offered = lookups.tools_on_offer(
+            passages=on_file["call_transcript_passages"],
+            history_entries=on_file["crm_history_entries"],
+            ask_human=self._questions_left(state) > 0,
+        )
+        opening = (
+            lookups.TASK
+            + "\n\n"
+            + _fence(
                 ("open_items_from_qualification", missing),
                 ("research_summary", _summary(state.get("research", {}))),
                 ("already_captured_answers", prior),
-                (transcripts.source, transcripts.data),
+                ("on_file_for_this_account", on_file),
                 *_already_reported(state),
             )
-            result = self._ask(notes, self._discovery_system, user, DiscoveryResult)
-            merged, added = _merge_answers(prior, result["captured"])
-            discovery = {
-                "captured": merged,
-                "open_questions": result["open_questions"],
-                "summary": result["summary"],
-                "new_answers": added,
-            }
-            headline = (
-                f"Discovery round {rounds}: captured {added} new answer(s), "
-                f"{len(discovery['open_questions'])} still open."
-            )
+        )
+        return offered, opening
 
+    @staticmethod
+    def _close_discovery(
+        notes: _Notes,
+        rounds: int,
+        prior: list[dict[str, Any]],
+        result: Mapping[str, Any],
+        headline: str | None = None,
+    ) -> dict[str, Any]:
+        """End a discovery round: merge what it captured and clear the conversation."""
+        merged, added = _merge_answers(prior, list(result["captured"]))
+        discovery = {
+            "captured": merged,
+            "open_questions": list(result["open_questions"]),
+            "summary": result["summary"],
+            "new_answers": added,
+        }
+        headline = headline or (
+            f"Discovery round {rounds}: captured {added} new answer(s), "
+            f"{len(discovery['open_questions'])} still open."
+        )
         return {
             "discovery": discovery,
             "discovery_rounds": rounds,
+            "discovery_messages": [],
+            "discovery_toolset": [],
             "stage": "discovery",
             **notes.update(headline),
+        }
+
+    def discovery_tools(self, state: GTMState) -> dict[str, Any]:
+        """Run the tool calls of the model's last turn and hand it the results.
+
+        Every call gets a result, in one message, so the conversation stays well formed
+        whatever the model asked for: a call that cannot be run comes back as an error it can
+        read.
+
+        A question for a person interrupts the run here, before anything is looked up. When the
+        run is resumed with the answer this node starts over, the interrupt returns the answer,
+        and the lookups of the same turn run then, once.
+        """
+        notes = _Notes("discovery", state.get("security_events", []))
+        messages = list(state.get("discovery_messages") or [])
+        offered = list(state.get("discovery_toolset") or [])
+        lead = state["lead"]
+        ident = _identifier(lead)
+        rounds = state.get("discovery_rounds", 0) + 1
+        calls = tool_calls_in(messages[-1]) if messages else ()
+
+        left = self._questions_left(state)
+        ask = lookups.question_to_ask(calls, offered, left)
+        reply = None
+        if ask is not None:
+            account = lead.get("company") or lead.get("domain") or _NO_ACCOUNT_NAME
+            reply = interrupt({"question": lookups.question_of(ask), "account": str(account)})
+
+        results: list[dict[str, Any]] = []
+        records: list[dict[str, Any]] = []
+        exchanges: list[dict[str, Any]] = []
+        for call in calls:
+            with tracing.tool_span(call.name) as tool_span:
+                if call is ask:
+                    outcome = lookups.asked(call, reply)
+                elif call.name == lookups.ASK_HUMAN and lookups.ASK_HUMAN in offered:
+                    # With one question asked in this turn, the run has one fewer left for the others.
+                    outcome = lookups.unasked(call, left - (1 if ask is not None else 0))
+                else:
+                    outcome = lookups.run_tool(self.toolkit, ident, call, offered)
+                tool_span.set_attributes(tracing.lookup_attributes(outcome.lookup))
+            if outcome.result is not None:
+                notes.tool(outcome.result)
+            notes.log.append(f"Discovery {outcome.log}")
+            results.append(lookups.result_block(call, outcome))
+            records.append({"round": rounds, **outcome.lookup})
+            if outcome.exchange is not None:
+                exchanges.append({"round": rounds, **outcome.exchange})
+        messages.append({"role": "user", "content": results})
+        return {
+            "discovery_messages": messages,
+            "discovery_lookups": records,
+            "questions_asked": exchanges,
+            "pending_question": "",
+            **notes.update(),
         }
 
     def recommend(self, state: GTMState) -> dict[str, Any]:
@@ -341,5 +582,11 @@ class GTMNodes:
         return "discovery"
 
     def route_after_discovery(self, state: GTMState) -> str:
-        """Re-qualify only if discovery learned something; the same evidence gives the same verdict."""
+        """Run the lookups the model asked for, or leave the round when it has reported.
+
+        After a round, re-qualify only if it learned something: the same evidence gives the
+        same verdict.
+        """
+        if state.get("discovery_messages"):
+            return "discovery_tools"
         return "qualify" if state.get("discovery", {}).get("new_answers", 0) > 0 else "recommend"

@@ -30,6 +30,7 @@ def test_example_leads_cover_the_sample_accounts() -> None:
 def test_example_accounts_load_and_run() -> None:
     provider = MockProvider.from_json(EXAMPLES / "accounts.json")
     assert provider.known_accounts() == ["Acme Rockets", "Lumen Dental Group"]
+    assert len(provider.get_crm_history("Lumen Dental Group")) == 2
 
     leads = [{"company": name} for name in provider.known_accounts()]
     results = run_batch(leads, provider=provider, llm=FakeLLM())

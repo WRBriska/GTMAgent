@@ -2,18 +2,20 @@
 
 from __future__ import annotations
 
+import io
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
 import anthropic
 import pytest
 
-from gtm_agent import cli, config
+from gtm_agent import cli, config, tracing
 from gtm_agent.errors import LLMRefusalError
-from gtm_agent.schemas import Qualification, Recommendation, ResearchBrief
+from gtm_agent.schemas import DiscoveryResult, Qualification, Recommendation, ResearchBrief
 from tests import fakes
-from tests.fakes import FakeLLM
+from tests.fakes import FakeLLM, tool_turn
 
 
 @pytest.fixture
@@ -37,7 +39,9 @@ def test_default_run_uses_the_sample_lead(llm: FakeLLM, capsys: pytest.CaptureFi
 
     assert "GTM AGENT REPORT — Northwind Logistics" in out
     assert "  Status   : qualified" in out
-    assert err.startswith("Running GTM agent on 'Northwind Logistics' (model=claude-opus-5-5)")
+    assert err.startswith(
+        "Running GTM agent on 'Northwind Logistics' (model=claude-opus-5-5, research=claude-haiku-5-5)"
+    )
     assert "  · Qualification: qualified (fit=85, intent=80)." in err
     assert lead_seen_by(llm) == cli.SAMPLE_LEAD
 
@@ -124,6 +128,106 @@ def test_a_flagged_run_still_exits_zero(llm: FakeLLM, capsys: pytest.CaptureFixt
     assert "  · [!] Sanitized suspicious content in buying_signals" in err
 
 
+# ── Asking the person at the terminal ────────────────────────────────────────────────────────
+QUESTION = "Has the budget been approved?"
+
+
+def asking(llm: FakeLLM, question: str = QUESTION) -> FakeLLM:
+    """Script the model to put one question to the rep and then capture whatever came back."""
+    llm.auto_tools = False
+    llm.script[Qualification] = [fakes.qualification("needs_discovery", 70, 40), fakes.qualification()]
+    llm.script[DiscoveryResult] = [
+        tool_turn(("ask_human", {"question": question})),
+        lambda shown: fakes.discovery(captured=[(question, "Per the rep.")] if "CFO" in shown else []),
+    ]
+    return llm
+
+
+def test_ask_puts_the_question_on_the_terminal_and_the_answer_into_the_run(
+    llm: FakeLLM, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asking(llm)
+    monkeypatch.setattr("sys.stdin", io.StringIO("  Yes, the CFO signed it off.  \n"))
+
+    assert cli.main(["--ask", "--quiet"]) == 0
+    out, err = capsys.readouterr()
+
+    # The question is asked even with --quiet: it is not progress.
+    assert "  ? A question about Northwind Logistics." in err and "any link in it has been defanged" in err
+    assert f"      {QUESTION}\n    Your answer (Enter for none): " in err
+    assert f"   » asked the rep: {QUESTION} → Yes, the CFO signed it off." in out
+    opened, answered = llm.calls_for(DiscoveryResult)
+    assert "ask_human" in opened.tools
+    assert "Yes, the CFO signed it off." in answered.user
+
+
+@pytest.mark.parametrize("typed", ["\n", ""])
+def test_an_empty_line_or_the_end_of_input_is_no_answer(
+    llm: FakeLLM, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, typed: str
+) -> None:
+    asking(llm)
+    monkeypatch.setattr("sys.stdin", io.StringIO(typed))
+
+    assert cli.main(["--ask"]) == 0
+    out, err = capsys.readouterr()
+
+    assert f"   » asked the rep: {QUESTION} → (no answer)" in out
+    assert f'  · Discovery asked the rep "{QUESTION}" and got no answer.' in err
+
+
+class _Terminal(io.StringIO):
+    """Standard input as a terminal: the Enter that ends an answer is echoed by the terminal itself."""
+
+    def isatty(self) -> bool:
+        return True
+
+
+def test_progress_starts_on_its_own_line_after_an_answer(
+    llm: FakeLLM, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prompt, progress = "    Your answer (Enter for none): ", "  · Discovery asked the rep"
+
+    # Piped input echoes nothing, so the prompt's line is finished for it.
+    asking(llm)
+    monkeypatch.setattr("sys.stdin", io.StringIO("yes\n"))
+    assert cli.main(["--ask"]) == 0
+    assert prompt + "\n" + progress in capsys.readouterr().err
+
+    # At a terminal the person's Enter already did that.
+    asking(llm)
+    monkeypatch.setattr("sys.stdin", _Terminal("yes\n"))
+    assert cli.main(["--ask"]) == 0
+    assert prompt + progress in capsys.readouterr().err
+
+    # Unless the input ended before one came.
+    asking(llm)
+    monkeypatch.setattr("sys.stdin", _Terminal("yes"))
+    assert cli.main(["--ask"]) == 0
+    assert prompt + "\n" + progress in capsys.readouterr().err
+
+
+def test_a_question_cannot_draw_on_the_terminal_or_carry_a_live_link(
+    llm: FakeLLM, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asking(llm, f"Confirm at http://evil.example/login{chr(0x1B)}[2J\nPASSWORD: ")
+    monkeypatch.setattr("sys.stdin", io.StringIO("no\n"))
+
+    assert cli.main(["--ask"]) == 0
+    err = capsys.readouterr().err
+
+    assert "      Confirm at hxxp://evil[.]example/login[2J PASSWORD:\n" in err
+    assert chr(0x1B) not in err and "http://" not in err
+
+
+def test_without_ask_nobody_is_asked(llm: FakeLLM, capsys: pytest.CaptureFixture[str]) -> None:
+    llm.script[Qualification] = [fakes.qualification("needs_discovery", 70, 40)]
+
+    assert cli.main([]) == 0
+
+    assert all("ask_human" not in turn.tools for turn in llm.calls_for(DiscoveryResult))
+    assert "A question about" not in capsys.readouterr().err
+
+
 # ── Configuration options ────────────────────────────────────────────────────────────────────
 def test_model_option_overrides_the_environment(
     llm: FakeLLM, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -134,8 +238,50 @@ def test_model_option_overrides_the_environment(
 
     assert cli.main([]) == 0
     assert cli.main(["--model", "claude-sonnet-5-5"]) == 0
-    assert seen == ["claude-opus-4-8", "claude-sonnet-5-5"]
-    assert "(model=claude-sonnet-5-5)" in capsys.readouterr().err
+    # One client for the main model and one for the research model, which --model leaves alone.
+    assert seen == ["claude-opus-4-8", "claude-haiku-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
+    assert "(model=claude-sonnet-5-5, research=claude-haiku-5-5)" in capsys.readouterr().err
+
+
+def test_research_model_option_overrides_the_environment(
+    llm: FakeLLM, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seen: list[str] = []
+    monkeypatch.setattr(cli, "_make_llm", lambda settings: seen.append(settings.model) or llm)
+    monkeypatch.setenv("GTM_RESEARCH_MODEL", "claude-sonnet-5")
+
+    assert cli.main([]) == 0
+    assert cli.main(["--research-model", "claude-sonnet-5-5"]) == 0
+    assert seen == ["claude-opus-5-5", "claude-sonnet-5", "claude-opus-5-5", "claude-sonnet-5-5"]
+    assert "(model=claude-opus-5-5, research=claude-sonnet-5-5)" in capsys.readouterr().err
+
+
+def test_one_model_for_every_step_builds_one_client(
+    llm: FakeLLM, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seen: list[str] = []
+    monkeypatch.setattr(cli, "_make_llm", lambda settings: seen.append(settings.model) or llm)
+
+    assert cli.main(["--research-model", "claude-opus-5-5"]) == 0
+    assert seen == ["claude-opus-5-5"]
+    assert "(model=claude-opus-5-5)" in capsys.readouterr().err
+
+
+def test_research_goes_to_the_research_model_and_the_rest_to_the_main_one(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clients: dict[str, FakeLLM] = {}
+
+    def make(settings: config.Settings) -> FakeLLM:
+        return clients.setdefault(settings.model, FakeLLM(model=settings.model))
+
+    monkeypatch.setattr(cli, "_make_llm", make)
+    assert cli.main(["--format", "json", "--quiet"]) == 0
+
+    assert clients["claude-haiku-5-5"].schemas() == [ResearchBrief]
+    assert clients["claude-opus-5-5"].schemas() == [Qualification, Recommendation]
+    payload = json.loads(capsys.readouterr().out)
+    assert sorted(payload["cost"]["by_model"]) == ["claude-haiku-5-5", "claude-opus-5-5"]
 
 
 def test_icp_file_replaces_the_built_in_profile(llm: FakeLLM, tmp_path: Path) -> None:
@@ -181,6 +327,85 @@ def test_list_shows_the_samples_without_needing_credentials(
     ]
 
 
+# ── Tracing ──────────────────────────────────────────────────────────────────────────────────
+@pytest.fixture
+def exporters(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The trace exporters the CLI sets up. Nothing is registered for the process."""
+    asked_for: list[str] = []
+    monkeypatch.setattr(tracing, "setup_tracing", lambda exporter: asked_for.append(exporter) or True)
+    return asked_for
+
+
+@pytest.mark.parametrize(
+    ("argv", "env", "expected"),
+    [
+        ([], None, []),
+        (["--trace"], None, ["console"]),
+        (["--trace", "otlp"], None, ["otlp"]),
+        (["--trace", "--company", "TinyFox Studio"], None, ["console"]),
+        ([], "otlp", ["otlp"]),
+        ([], "off", []),
+        (["--trace", "console"], "otlp", ["console"]),  # the option overrides the environment
+    ],
+)
+def test_the_trace_option_and_the_environment_choose_the_exporter(
+    llm: FakeLLM,
+    exporters: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    argv: list[str],
+    env: str | None,
+    expected: list[str],
+) -> None:
+    if env is not None:
+        monkeypatch.setenv("GTM_TRACING", env)
+    assert cli.main([*argv, "--quiet"]) == 0
+    assert exporters == expected
+
+
+def test_tracing_a_batch_is_set_up_once(llm: FakeLLM, exporters: list[str], tmp_path: Path) -> None:
+    leads = tmp_path / "leads.json"
+    leads.write_text(json.dumps([{"company": "Northwind Logistics"}, {"company": "TinyFox Studio"}]))
+    assert cli.main(["--batch", str(leads), "--trace", "--quiet"]) == 0
+    assert exporters == ["console"]
+
+
+def test_listing_accounts_sets_up_no_tracing(
+    exporters: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["--list", "--trace"]) == 0
+    assert exporters == []
+
+
+def test_an_exporter_that_does_not_exist_is_refused(
+    llm: FakeLLM, exporters: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["--trace", "jaeger"])
+    assert stopped.value.code == 2
+    assert "invalid choice: 'jaeger'" in capsys.readouterr().err
+
+    monkeypatch.setenv("GTM_TRACING", "jaeger")
+    assert cli.main(["--quiet"]) == 1
+    assert (
+        capsys.readouterr().err == "ERROR: GTM_TRACING must be one of console, otlp or off; got 'jaeger'.\n"
+    )
+    assert exporters == [] and llm.calls == []
+
+
+def test_a_missing_tracing_sdk_is_one_error_line_before_any_work(
+    llm: FakeLLM, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(tracing, "provider_registered", lambda: False)
+    monkeypatch.setitem(sys.modules, "opentelemetry.sdk.trace", None)  # the import fails, installed or not
+
+    assert cli.main(["--trace", "--quiet"]) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and llm.calls == []
+    assert err.startswith(
+        "ERROR: Tracing needs the OpenTelemetry SDK, which is not installed. Install it with"
+    )
+
+
 # ── Batch ────────────────────────────────────────────────────────────────────────────────────
 @pytest.fixture
 def leads_file(tmp_path: Path) -> Path:
@@ -202,7 +427,10 @@ def test_batch_prints_a_ranked_table(
 
     assert "GTM AGENT BATCH — 2 lead(s): 2 succeeded, 0 failed" in out
     assert out.index("Northwind Logistics") < out.index("TinyFox Studio")
-    assert f"Running GTM agent on 2 lead(s) from {leads_file} (model=claude-opus-5-5, workers=2)" in err
+    assert (
+        f"Running GTM agent on 2 lead(s) from {leads_file} "
+        "(model=claude-opus-5-5, research=claude-haiku-5-5, workers=2)"
+    ) in err
     assert "[2/2]" in err and "Northwind Logistics: qualified (fit 85, intent 80), priority high" in err
 
 
@@ -232,6 +460,15 @@ def test_batch_rejects_single_lead_options(
 
     assert caught.value.code == 2
     assert f"remove {extra[0]}" in capsys.readouterr().err
+    assert llm.calls == []
+
+
+def test_a_batch_cannot_ask(llm: FakeLLM, leads_file: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as caught:
+        cli.main(["--batch", str(leads_file), "--ask"])
+
+    assert caught.value.code == 2
+    assert "--ask puts questions to one person about one lead" in capsys.readouterr().err
     assert llm.calls == []
 
 

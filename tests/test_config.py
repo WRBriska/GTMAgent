@@ -27,10 +27,14 @@ def test_defaults() -> None:
 
     assert settings.model == "claude-opus-5-5"
     assert settings.effort is None
+    assert settings.research_model == "claude-haiku-5-5"
+    assert settings.research_effort is None
     assert settings.max_tokens == 16_000
     assert settings.max_discovery_rounds == 2
+    assert settings.max_human_questions == 2
     assert settings.allowed_link_domains == ()
     assert settings.refusal_fallback is True
+    assert settings.prompt_cache is True
     assert settings.icp is None
     assert Settings.from_env({}) == settings
 
@@ -42,10 +46,14 @@ def test_from_env_reads_every_variable(tmp_path: Path) -> None:
         {
             "GTM_MODEL": " claude-sonnet-5-5 ",
             "GTM_EFFORT": "HIGH",
+            "GTM_RESEARCH_MODEL": " claude-sonnet-5 ",
+            "GTM_RESEARCH_EFFORT": "Low",
             "GTM_MAX_TOKENS": "8000",
             "GTM_MAX_DISCOVERY_ROUNDS": "0",
+            "GTM_MAX_HUMAN_QUESTIONS": "5",
             "GTM_ALLOWED_LINK_DOMAINS": "acme.com, https://www.Example.org/path ,, acme.com",
             "GTM_REFUSAL_FALLBACK": "off",
+            "GTM_PROMPT_CACHE": "no",
             "GTM_ICP_FILE": str(icp),
             "UNRELATED": "ignored",
         }
@@ -54,10 +62,14 @@ def test_from_env_reads_every_variable(tmp_path: Path) -> None:
     assert settings == Settings(
         model="claude-sonnet-5-5",
         effort="high",
+        research_model="claude-sonnet-5",
+        research_effort="low",
         max_tokens=8000,
         max_discovery_rounds=0,
+        max_human_questions=5,
         allowed_link_domains=("acme.com", "example.org"),
         refusal_fallback=False,
+        prompt_cache=False,
         icp="ICP: shipyards only.",
     )
 
@@ -74,12 +86,17 @@ def test_from_env_reads_the_process_environment(monkeypatch: pytest.MonkeyPatch)
 @pytest.mark.parametrize(
     ("env", "message"),
     [
-        ({"GTM_EFFORT": "extreme"}, "effort must be one of"),
+        ({"GTM_EFFORT": "extreme"}, "^effort must be one of"),
+        ({"GTM_RESEARCH_EFFORT": "extreme"}, "^research_effort must be one of"),
         ({"GTM_MAX_TOKENS": "lots"}, "GTM_MAX_TOKENS must be an integer"),
         ({"GTM_MAX_TOKENS": "0"}, "max_tokens must be a positive integer"),
         ({"GTM_MAX_DISCOVERY_ROUNDS": "-1"}, "max_discovery_rounds must be between 0 and 10"),
         ({"GTM_MAX_DISCOVERY_ROUNDS": "11"}, "max_discovery_rounds must be between 0 and 10"),
+        ({"GTM_MAX_HUMAN_QUESTIONS": "-1"}, "max_human_questions must be between 0 and 10"),
+        ({"GTM_MAX_HUMAN_QUESTIONS": "11"}, "max_human_questions must be between 0 and 10"),
+        ({"GTM_MAX_HUMAN_QUESTIONS": "two"}, "GTM_MAX_HUMAN_QUESTIONS must be an integer"),
         ({"GTM_REFUSAL_FALLBACK": "maybe"}, "GTM_REFUSAL_FALLBACK must be one of"),
+        ({"GTM_PROMPT_CACHE": "sometimes"}, "GTM_PROMPT_CACHE must be one of"),
         ({"GTM_ICP_FILE": "no/such/file.txt"}, "Could not read the ICP file"),
     ],
 )
@@ -94,8 +111,10 @@ def test_truthy_spellings(value: str) -> None:
 
 
 def test_direct_construction_is_validated_too() -> None:
-    with pytest.raises(ConfigError, match="model id"):
+    with pytest.raises(ConfigError, match="The model id"):
         Settings(model="  ")
+    with pytest.raises(ConfigError, match="The research model id"):
+        Settings(research_model="  ")
     with pytest.raises(ConfigError, match="ICP text"):
         Settings(icp="   ")
 
@@ -105,6 +124,26 @@ def test_an_empty_icp_file_is_rejected(tmp_path: Path) -> None:
     empty.write_text("\n\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="is empty"):
         config.read_icp_file(empty)
+
+
+def test_research_settings_swap_in_the_research_model_and_its_effort() -> None:
+    settings = Settings(effort="high", research_effort="low", max_tokens=4000)
+    research = settings.for_research()
+
+    assert (research.model, research.effort) == ("claude-haiku-5-5", "low")
+    assert research.max_tokens == 4000  # everything else carries over
+    # The research model does not inherit the main model's effort: the levels mean different
+    # things on different models.
+    assert Settings(effort="high").for_research().effort is None
+
+
+def test_research_settings_are_the_same_settings_when_one_model_does_everything() -> None:
+    one_model = Settings(research_model="claude-opus-5-5")
+
+    assert one_model.for_research() == one_model
+    # The same model at another effort is not the same thing to ask for.
+    high_effort = Settings(research_model="claude-opus-5-5", effort="high")
+    assert high_effort.for_research() != high_effort
 
 
 def test_with_overrides_ignores_none() -> None:
@@ -195,7 +234,10 @@ def test_refusal_error_carries_its_details() -> None:
         ),
         (fakes.api_error(anthropic.AuthenticationError, 401), "Anthropic rejected the credentials (401)."),
         (fakes.api_error(anthropic.PermissionDeniedError, 403, "no access"), "(403): no access"),
-        (fakes.api_error(anthropic.NotFoundError, 404, "model: nope"), "Check GTM_MODEL. model: nope"),
+        (
+            fakes.api_error(anthropic.NotFoundError, 404, "model: nope"),
+            "Check GTM_MODEL and GTM_RESEARCH_MODEL. model: nope",
+        ),
         (fakes.api_error(anthropic.RateLimitError, 429), "Rate limited (429)"),
         (
             fakes.api_error(anthropic.InternalServerError, 500, "overloaded"),
