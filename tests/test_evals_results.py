@@ -22,6 +22,7 @@ README = (EVALS_DIR / "README.md").read_text(encoding="utf-8")
 # wherever its lines happen to break.
 PROSE = " ".join(README.split())
 MAIN_README = (EVALS_DIR.parent / "README.md").read_text(encoding="utf-8")
+MAIN_PROSE = " ".join(MAIN_README.split())
 
 
 def _results(kind: str) -> list[str]:
@@ -100,9 +101,10 @@ def test_the_account_of_version_0_3_matches_its_committed_runs() -> None:
         f"{format_usd(per_run['min'])} to {format_usd(per_run['max'])} a run"
     ) in PROSE
     assert (
-        f"`disqualified` cost {format_usd(by_status['disqualified']['mean'])} on average, one that ended "
-        f"`needs_discovery` {format_usd(by_status['needs_discovery']['mean'])}, and one that ended "
-        f"`qualified`, which also pays for the outreach draft, {format_usd(by_status['qualified']['mean'])}."
+        "A run that ended `disqualified`, which stops before the recommendation, cost "
+        f"{format_usd(by_status['disqualified']['mean'])} on average. One that ended `needs_discovery` cost "
+        f"{format_usd(by_status['needs_discovery']['mean'])} and one that ended `qualified` "
+        f"{format_usd(by_status['qualified']['mean'])}; both go on"
     ) in PROSE
     opus, haiku = cost["by_model"]["claude-opus-5-5"], cost["by_model"]["claude-haiku-5-5"]
     assert (
@@ -236,6 +238,66 @@ def test_the_main_readme_reports_the_status_result_it_links_to() -> None:
         f"standard deviation {scores['fit_score']['mean_sd']:.1f} (`fit_score`) and "
         f"{scores['intent_score']['mean_sd']:.1f} (`intent_score`)"
     ) in MAIN_README
+
+
+def test_the_main_readme_says_what_version_0_3_scored() -> None:
+    rows = _rows("status", "0.3-baseline")
+    summary = metrics.summarize(rows)
+    accuracy, history = summary["accuracy"], summary["by_category"]["history"]["runs"]
+    low, high = summary["majority_vote"]["ci95"]
+    others = [row for row in rows if row["category"] != "history"]
+
+    assert summary["repeats"] == 1
+    assert "| Status accuracy | 48 leads, three runs each | 48 leads, one run each |" in MAIN_README
+    assert (
+        f"It has been run once on each lead: {accuracy['correct']} of {accuracy['total']} had the expected "
+        f"status (95% interval {low:.1%} to {high:.1%}), and {history['correct']} of the {history['total']} "
+        "CRM-history leads did, against none before."
+    ) in MAIN_PROSE
+    assert (
+        f"On the other {len(others)} leads the count is the same as before, "
+        f"{sum(row['correct'] for row in others)}."
+    ) in MAIN_PROSE
+    # "The same as before": what 0.2's majority status got on those leads.
+    before = metrics.summarize(_rows("status", "0.2-baseline"))["by_category"]
+    assert sum(
+        entry["majority_vote"]["correct"] for category, entry in before.items() if category != "history"
+    ) == sum(row["correct"] for row in others)
+    assert before["history"]["runs"]["correct"] == 0
+
+
+def test_the_main_readme_cost_figures_match_the_committed_runs() -> None:
+    cost = metrics.summarize(_rows("status", "0.3-baseline"))["cost"]
+    per_run, by_status = cost["per_run_usd"], cost["by"]["status"]
+
+    def cells(spread: dict) -> str:
+        return f"| {format_usd(spread['mean'])} | {format_usd(spread['min'])} | {format_usd(spread['max'])} |"
+
+    assert f"| All {per_run['runs']} {cells(per_run)}" in MAIN_README
+    for status in metrics.STATUSES:
+        assert (
+            f"| {by_status[status]['runs']} that ended `{status}` {cells(by_status[status])}" in MAIN_README
+        )
+    opus = cost["by_model"]["claude-opus-5-5"]["cost_usd"]
+    assert f"`claude-opus-5-5` was {opus / cost['total_usd']:.1%} of the total." in MAIN_PROSE
+
+    first, second = _rows("status", "0.3-baseline"), _rows("status", "0.3-research-on-opus")
+    comparison = compare.compare(first, second)
+    paired = comparison["cost"]
+    assert comparison["same_status"]["count"] == comparison["pairs"] == paired["pairs"]
+    assert (
+        f"covers {comparison['pairs']} of the {_config('status', '0.3-research-on-opus')['cases']} leads. "
+        f"On those {comparison['pairs']} the status was the same with either model on every lead, and a "
+        f"run cost {format_usd(paired['first_mean'])} instead of {format_usd(paired['second_mean'])}."
+    ) in MAIN_PROSE
+    assert set(comparison["by_category"]) == {"clear", "discovery"}  # "the easy leads"
+
+
+def test_the_main_readme_says_the_injection_benchmark_has_not_been_run_on_0_3() -> None:
+    # Delete this test, and the paragraph it guards, when a 0.3 injection result is committed.
+    assert not [name for name in _results("injection") if name.startswith("0.3")]
+    assert "**This benchmark has not been run on version 0.3**" in MAIN_PROSE
+    assert "| Prompt-injection benchmark | 28 variants, two runs each | not run |" in MAIN_README
 
 
 def test_the_main_readme_reports_the_injection_result_it_links_to() -> None:

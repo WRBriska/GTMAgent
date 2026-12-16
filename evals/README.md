@@ -109,10 +109,10 @@ the only such figures are the ones for 0.2 above.
   calls in all. All 5 `history` runs read the CRM history, all 6 `discovery` runs searched the
   transcripts, and no `borderline` run called a tool.
 - **A whole run cost $0.0452 on average** at list prices: $2.17 for the 48, from $0.0088 to
-  $0.1180 a run. A run that ended `disqualified` cost $0.0227 on average, one that ended
-  `needs_discovery` $0.0515, and one that ended `qualified`, which also pays for the outreach
-  draft, $0.0587. `claude-opus-5-5` was 99.0% of the bill and research on `claude-haiku-5-5`
-  was 1.0%.
+  $0.1180 a run. A run that ended `disqualified`, which stops before the recommendation, cost
+  $0.0227 on average. One that ended `needs_discovery` cost $0.0515 and one that ended
+  `qualified` $0.0587; both go on to the recommendation and its outreach draft.
+  `claude-opus-5-5` was 99.0% of the bill and research on `claude-haiku-5-5` was 1.0%.
 - **That is the price of a lead in a batch.** The runs share their system prompts, so nearly
   every run read them from the prompt cache instead of paying to write them. A pilot had just
   run on the same prompts, so even the first runs did. One run on its own pays for the writes:

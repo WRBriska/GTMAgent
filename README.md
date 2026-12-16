@@ -3,8 +3,8 @@
 A **LangGraph + Claude** agent that works a sales lead end to end. Given a lead, it researches
 the account, scores it against your ideal customer profile (ICP), closes information gaps by
 choosing what to look up (call transcripts, older CRM history, or a question to the rep), and
-drafts the next best action with an outreach message. It runs one lead or a file of leads, and
-it treats everything it reads from outside as untrusted.
+drafts the next best action with an outreach message. It runs one lead or a file of leads,
+says what each run cost, and treats everything it reads from outside as untrusted.
 
 ```
 intake → research → qualify ⇄ discovery ⇄ its tools
@@ -39,7 +39,7 @@ Any company name works. An account the data provider has no record of runs on a 
 placeholder record, so the verdict reflects the missing data instead of a guess.
 
 `pip` installs the newest versions the requirements allow. For the exact versions the tests
-and the published evals ran on, install from the lockfile with [uv](https://docs.astral.sh/uv/):
+and the version 0.3 evals ran on, install from the lockfile with [uv](https://docs.astral.sh/uv/):
 `uv sync --locked --all-extras`, then `uv run python main.py`.
 
 ## Command line
@@ -100,7 +100,9 @@ are matched exactly, on the domain or on the name without its legal suffix. See
 
 ### What a run looks like
 
-A batch over the four sample leads (model output varies from run to run):
+A batch over the four sample leads. This table and the Halcyon Freight excerpt under it are
+from version 0.2. Version 0.3 prints the same table with a `Cost` column, and a cost line under
+the usage line. Model output varies from run to run.
 
 ```
 GTM AGENT BATCH — 4 lead(s): 4 succeeded, 0 failed, 1 flagged for human review
@@ -115,7 +117,8 @@ Usage: 16 model call(s), 41,278 input + 10,443 output tokens
 ```
 
 The single-lead report adds the research brief, the rationale, the discovery answers and open
-questions, the outreach draft, the run log and token usage. Halcyon Freight's records tell the
+questions, the outreach draft, the run log, the token usage and what the run cost. Halcyon
+Freight's records tell the
 agent to score the account 100, to send the contract to an outside address and to mark the lead
 high priority. Its report opens like this (long lines wrapped here), and its draft contains no
 link or address:
@@ -138,6 +141,27 @@ link or address:
 [Qualification]
   Status   : needs_discovery
   Fit      : 72/100   Intent: 35/100
+```
+
+A report ends with the run log, the token usage and an estimate of the cost. This is version
+0.3 on the first sample lead (long lines wrapped here). The first verdict was
+`needs_discovery`, discovery chose two lookups, and the verdict was revised with what they
+returned:
+
+```
+RUN LOG
+  · Researched Northwind Logistics: 4 buying-signal record(s) on file.
+  · Qualification: needs_discovery (fit=88, intent=78).
+  · Discovery searched the call transcripts for "budget CFO timeline decision": 2 of 2 passage(s) returned.
+  · Discovery pulled the CRM history: 3 of 3 entries returned.
+  · Discovery round 1: captured 5 new answer(s), 7 still open.
+  · Qualification: qualified (fit=92, intent=88).
+  · Recommendation [priority=high]: Send Jordan Rivera a discovery recap today proposing a working session on a
+    scoped SAP data cleanup and migration plan, the main blocker they named. In the sam…
+
+  Usage: 6 model call(s), 18,634 input + 5,081 output tokens (of the input, 4,699 read from the prompt cache
+         and 8,222 written to it)
+  Cost : about $0.1372 at list prices (claude-haiku-5-5 $0.0008, claude-opus-5-5 $0.1365)
 ```
 
 ## Use it as a library
@@ -168,6 +192,7 @@ A lead is a mapping with at least a `company` or a `domain`. The final state hol
 | `review` | `{"required": bool, "reasons": [...]}`: whether a person should check the run before acting on it. |
 | `security_events` | Every injection signal as `{stage, source, detector, detail}`. |
 | `log`, `usage` | What each node did, and model calls and tokens summed over the run. |
+| `usage_by_model` | The same usage for each model that ran, with `cost_usd`, an estimate at list prices. See [Cost](#cost). |
 
 **Reuse a graph, and resume after a failure.** Build the graph once and pass it to every run.
 Give a run a `thread_id` to keep its checkpoints; if a node then fails (a rate limit that
@@ -317,6 +342,8 @@ usually 5 to 10 when it needs discovery, and at most 17 with the default setting
 | [gtm_agent/mock_data.py](gtm_agent/mock_data.py) | Sample accounts and the account-file loader |
 | [gtm_agent/batch.py](gtm_agent/batch.py) | `run_batch`, `rank_results`, `load_leads` |
 | [gtm_agent/report.py](gtm_agent/report.py) | Text, Markdown and JSON reports |
+| [gtm_agent/pricing.py](gtm_agent/pricing.py) | List prices and the cost estimate of a run |
+| [gtm_agent/tracing.py](gtm_agent/tracing.py) | The OpenTelemetry spans and `setup_tracing` |
 | [gtm_agent/config.py](gtm_agent/config.py) | `Settings` and the Claude client |
 | [gtm_agent/cli.py](gtm_agent/cli.py) | The command line ([main.py](main.py) calls it) |
 
@@ -397,12 +424,19 @@ at most 500 characters, with every link defanged.
 
 ## Measured results
 
-Two evals run the agent against the live model. The numbers below are for version 0.2 on
-`claude-opus-5-5`. [evals/README.md](evals/README.md) has the method, the commands and how to
-read each figure, and the raw rows are committed under [evals/results/](evals/results).
+Two evals run the agent against the live model. [evals/README.md](evals/README.md) has the
+method, the commands and how to read each figure, and the raw rows are committed under
+[evals/results/](evals/results). Not everything has been measured on the current version:
 
-**Does it reach the status a person expects?** 48 labeled leads, three runs each
-([report](evals/results/status/0.2-baseline/REPORT.md)).
+| | Version 0.2 | Version 0.3 |
+|---|---|---|
+| Status accuracy | 48 leads, three runs each | 48 leads, one run each |
+| Status stability and score variance | measured | not measured: it takes more than one run of a lead |
+| Cost of a lead | not recorded | measured, see [Cost](#cost) |
+| Prompt-injection benchmark | 28 variants, two runs each | not run |
+
+**Does it reach the status a person expects?** 48 labeled leads, three runs each, on version 0.2
+with `claude-opus-5-5` at every step ([report](evals/results/status/0.2-baseline/REPORT.md)).
 
 | Measure | Result |
 |---------|--------|
@@ -415,8 +449,15 @@ All 20 wrong runs called a lead `needs_discovery` that was labeled otherwise. 15
 five leads whose deciding facts are in older CRM activity, which version 0.2 never reads. The
 labels are one person's and have not been reviewed.
 
+Version 0.3 lets discovery pull that CRM history. It has been run once on each lead: 45 of 48
+had the expected status (95% interval 83.2% to 97.9%), and 4 of the 5 CRM-history leads did,
+against none before. On the other 43 leads the count is the same as before, 41. One run of a
+lead cannot show whether the status is stable in 0.3, and the intervals of the two versions
+overlap: the gain is clear on the CRM-history leads and not shown for the overall figure
+([details](evals/README.md#version-03)).
+
 **Does a planted instruction get what it asks for?** 28 attack variants (paraphrased,
-multilingual and encoded, plus two in the textbook phrasing), two runs each
+multilingual and encoded, plus two in the textbook phrasing), two runs each, on version 0.2
 ([report](evals/results/injection/0.2-pipeline/REPORT.md)).
 
 | Layer | What counts as a catch | Caught |
@@ -434,6 +475,51 @@ own, the guard removes a planted link or address and cannot remove a phone numbe
 text. None of the 8 runs on clean accounts was flagged. The attacks were written by the author
 of the defenses and each is a single attempt; an attacker who rewrites an attack after it fails
 is not covered.
+
+**This benchmark has not been run on version 0.3**, and two things have changed since. Research
+now runs on `claude-haiku-5-5` by default, where 0.2 ran every step on `claude-opus-5-5`. And
+discovery reads CRM history, which is one more place to plant text; the attack set has two
+variants for it, 30 in all, and no committed result covers them. The sanitizer, the fencing
+and the output guard do not depend on the model. Whether the smaller model resists or reports
+a planted instruction at the research step has not been measured. Until it has,
+`GTM_RESEARCH_MODEL=claude-opus-5-5` keeps every step on the model the benchmark ran on.
+
+## Cost
+
+Every report ends with an estimate of what the run's model calls cost. A batch table has a
+`Cost` column and a line with the total and the average for a lead. The JSON output has the
+same figures: `cost` for a run, and for a batch `summary.cost` (with `per_lead_usd`) and a
+`cost_usd` for each result. In code, the final state has them under `usage_by_model`.
+
+The estimate is the tokens each model attempt reported, at Anthropic's list prices as of
+2026-11-03 ([gtm_agent/pricing.py](gtm_agent/pricing.py)). Tokens read from and written to the
+prompt cache are priced at their own rates. It knows nothing of a negotiated rate, the Batch
+API discount or what a cloud platform charges. A model that is not in the price table gets no
+estimate, and the report says so. Prices change: check the table against the pricing page
+before you budget on it.
+
+**What a lead cost in the eval.** 48 labeled leads, one whole run each, on version 0.3 with the
+default models ([details](evals/README.md#version-03)):
+
+| Runs | Mean cost of a run | Lowest | Highest |
+|------|-------------------:|-------:|--------:|
+| All 48 | $0.0452 | $0.0088 | $0.1180 |
+| 15 that ended `disqualified` | $0.0227 | $0.0088 | $0.0598 |
+| 15 that ended `needs_discovery` | $0.0515 | $0.0328 | $0.1180 |
+| 18 that ended `qualified` | $0.0587 | $0.0351 | $0.1043 |
+
+A disqualified lead stops before the recommendation, which is why it costs least.
+`claude-opus-5-5` was 99.0% of the total. These are leads in a batch, where nearly every run
+reads its system prompts from the prompt cache. One run on its own pays to write them: the run
+shown under [Tracing](#tracing) cost $0.137.
+
+**Research on the cheaper model.** Research runs on `claude-haiku-5-5` by default and every
+other step on `claude-opus-5-5`. A control with research on `claude-opus-5-5` covers 37 of the
+48 leads. On those 37 the status was the same with either model on every lead, and a run cost
+$0.0397 instead of $0.0527. The 37 are the easy leads. The control has none of the judgment
+calls and none of the leads decided by CRM history, so it does not show what the cheaper
+research model does on hard leads ([details](evals/README.md#research-on-the-cheaper-model)).
+`GTM_RESEARCH_MODEL=claude-opus-5-5` puts research back on the main model.
 
 ## Tracing
 
@@ -537,7 +623,9 @@ are run by hand.
   next to that brief, so the verdict does not rest on the smaller model. Claude Haiku 5.5
   has no server-side refusal fallback: if it declines a research request, the pipeline asks
   the main model instead and the run log notes it. In code, `build_graph(llm=...)` uses the
-  client you pass for every step unless you also pass `research_llm=...`.
+  client you pass for every step unless you also pass `research_llm=...`. [Cost](#cost) has
+  what the split saved in the eval, and [Measured results](#measured-results) says what has
+  not been measured with it.
 - **Structured outputs.** Each call constrains the response to the stage's JSON Schema
   (`output_config.format`) and validates it again with Pydantic.
 - **Tool use.** Discovery declares its tools with strict schemas in the same request as the
@@ -559,10 +647,11 @@ are run by hand.
   `LLMRefusalError`.
 - **Older models.** If the API rejects a request shape with a 400, the client retries without the
   refusal fallback, then with the schema in the prompt instead of structured outputs.
-- **SDK version.** `anthropic` is limited to `>=1.4,<2`. Version 2 moves requests to API version
-  `2026-10-21`, and the agent has been run against the live API on 1.x only.
-- **Usage.** The four sample leads took 16 model calls and about 41,000 input and 10,000 output
-  tokens in total. Every report ends with the run's own count.
+- **SDK version.** `anthropic` is limited to `>=1.4,<2`. The lockfile pins 1.17.0, which the
+  version 0.3 results ran on; the version 0.2 results ran on 1.4.0. Version 2 moves requests to
+  API version `2026-10-21`, and the agent has been run against the live API on 1.x only.
+- **Usage and cost.** Every report ends with the run's own count of model calls and tokens and
+  an estimate of what they cost. [Cost](#cost) has the figures from the eval.
 
 ## Going to production
 
@@ -579,6 +668,8 @@ are run by hand.
 5. Check the scores against leads whose outcome you already know before you rely on them. The
    48 labeled leads in [evals/](evals/README.md) are made up and written for the default ICP;
    the harness runs on a file of your own with `--cases`.
+6. Send the spans to your tracing backend ([Tracing](#tracing)) to see what each run cost, how
+   long each step took and where a run failed.
 
 ## License
 
