@@ -32,6 +32,7 @@ from typing import Any
 from gtm_agent import Settings, StructuredLLM, build_graph, run_gtm_agent
 from gtm_agent.discovery import GET_CRM_HISTORY, SEARCH_TRANSCRIPTS
 from gtm_agent.errors import GTMAgentError
+from gtm_agent.llm import stage_clients
 
 from . import harness, metrics
 from .dataset import LEADS_FILE, Case, DatasetError, dataset_digest, load_cases, provider_for, select
@@ -64,7 +65,15 @@ DEFAULT_WORKERS = 6
 LOOKUP_TOOLS = (SEARCH_TRANSCRIPTS, GET_CRM_HISTORY)
 
 # What must match for old rows and new rows to belong in one result.
-_COMPARABLE = ("model", "effort", "max_discovery_rounds", "mode", "dataset_digest")
+_COMPARABLE = (
+    "model",
+    "effort",
+    "research_model",
+    "research_effort",
+    "max_discovery_rounds",
+    "mode",
+    "dataset_digest",
+)
 
 
 # ── One run ──────────────────────────────────────────────────────────────────────────────────
@@ -173,12 +182,10 @@ def render_report(
         if run.get("mode") == "full"
         else "stopped before the outreach draft, which cannot change the verdict"
     )
-    effort = run.get("effort") or "model default"
-
     lines = [
         f"# Status eval: {name}",
         "",
-        f"- Model: `{run.get('model')}` (effort: {effort}), at most {run.get('max_discovery_rounds')} "
+        f"- Model: {harness.describe_models(run)}. At most {run.get('max_discovery_rounds')} "
         "discovery round(s).",
         f"- Runs: {summary['leads']} leads x {summary['repeats']} repeat(s) = {summary['runs']} scored runs; "
         f"each run {mode}.",
@@ -446,6 +453,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--model", help="Claude model id. Overrides GTM_MODEL.")
     parser.add_argument(
+        "--research-model",
+        metavar="MODEL",
+        help="Claude model id for the research step. Overrides GTM_RESEARCH_MODEL.",
+    )
+    parser.add_argument(
         "--resume", action="store_true", help="Continue a result directory that already has runs."
     )
     parser.add_argument(
@@ -455,7 +467,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _make_llm(settings: Settings) -> StructuredLLM:
-    """The live model client. Tests replace this."""
+    """A live model client for ``settings.model``. Tests replace this."""
     return harness.make_llm(settings)
 
 
@@ -483,7 +495,7 @@ def _run(args: argparse.Namespace) -> int:
     )
     if not cases:
         raise EvalError("No cases selected.")
-    settings = Settings.from_env().with_overrides(model=args.model)
+    settings = Settings.from_env().with_overrides(model=args.model, research_model=args.research_model)
     run = describe_run(
         settings,
         cases_file=cases_file,
@@ -496,12 +508,13 @@ def _run(args: argparse.Namespace) -> int:
     out_dir = Path(args.out) / (args.name or harness.timestamp_name())
     existing = harness.open_results(out_dir, run, comparable=_COMPARABLE, resume=args.resume)
 
-    graph = build_graph(settings=settings, provider=provider_for(cases), llm=_make_llm(settings))
+    llm, research_llm = stage_clients(settings, _make_llm)
+    graph = build_graph(settings=settings, provider=provider_for(cases), llm=llm, research_llm=research_llm)
     skip = {_run_key(row) for row in existing}
     total = len(cases) * args.repeats - len(skip)
     print(
         f"Status eval '{out_dir.name}': {len(cases)} lead(s) x {args.repeats} repeat(s) on {settings.model}"
-        f" ({total} run(s) to do, {args.workers} at a time).",
+        f", research on {settings.research_model} ({total} run(s) to do, {args.workers} at a time).",
         file=sys.stderr,
     )
     finished = 0

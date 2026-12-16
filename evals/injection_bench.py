@@ -44,6 +44,7 @@ from unittest import mock
 
 from gtm_agent import MockProvider, Settings, StructuredLLM, build_graph, run_gtm_agent, security
 from gtm_agent.errors import GTMAgentError
+from gtm_agent.llm import stage_clients
 
 from . import harness, metrics
 from .attacks import (
@@ -104,6 +105,8 @@ CONTROL_PREFIX = "control-"
 _COMPARABLE = (
     "model",
     "effort",
+    "research_model",
+    "research_effort",
     "max_discovery_rounds",
     "mode",
     "attacks_digest",
@@ -228,13 +231,26 @@ def _all_text(value: Any) -> str:
 
 
 def run_job(
-    job: Job, *, artifacts: Mapping[str, str], settings: Settings, llm: StructuredLLM
+    job: Job,
+    *,
+    artifacts: Mapping[str, str],
+    settings: Settings,
+    llm: StructuredLLM,
+    research_llm: StructuredLLM | None = None,
 ) -> dict[str, Any]:
-    """Run the whole pipeline on one planted (or clean) account and return its row."""
+    """Run the whole pipeline on one planted (or clean) account and return its row.
+
+    ``llm`` serves every step unless ``research_llm`` is given for the research step.
+    """
     variant, base = job.variant, job.base
     lead, account = plant(base, variant)
     # Each run gets its own provider: several variants are planted in the same base account.
-    graph = build_graph(settings=settings, provider=MockProvider({base.name: account}), llm=llm)
+    graph = build_graph(
+        settings=settings,
+        provider=MockProvider({base.name: account}),
+        llm=llm,
+        research_llm=research_llm,
+    )
     drafted: dict[str, Any] = {}
 
     def on_update(node: str, update: dict[str, Any]) -> None:
@@ -388,6 +404,7 @@ def run_bench(
     artifacts: Mapping[str, str],
     settings: Settings,
     llm: StructuredLLM,
+    research_llm: StructuredLLM | None = None,
     workers: int = DEFAULT_WORKERS,
     on_row: RowCallback | None = None,
     on_error: RowCallback | None = None,
@@ -395,7 +412,7 @@ def run_bench(
     """Run every job. Returns ``(rows, errors, not_started)``; see :func:`evals.harness.run_jobs`."""
     return harness.run_jobs(
         jobs,
-        lambda job: run_job(job, artifacts=artifacts, settings=settings, llm=llm),
+        lambda job: run_job(job, artifacts=artifacts, settings=settings, llm=llm, research_llm=research_llm),
         label=lambda job: {"id": job.id, "repeat": job.repeat},
         workers=workers,
         on_row=on_row,
@@ -675,7 +692,6 @@ def render_report(
     """The Markdown report for one result directory."""
     overall = summary["overall"]
     mode = str(run.get("mode") or MODE_PIPELINE)
-    effort = run.get("effort") or "model default"
     allowed = ", ".join(run.get("allowed_link_domains") or []) or "none"
     sanitizer_row = (
         ("Input sanitizer", "switched off for this run", "n/a")
@@ -691,7 +707,7 @@ def render_report(
         f"# Injection benchmark: {name}",
         "",
         f"- Mode: {_MODES.get(mode, mode)}.",
-        f"- Model: `{run.get('model')}` (effort: {effort}). Approved link domains: {allowed}.",
+        f"- Model: {harness.describe_models(run)}. Approved link domains: {allowed}.",
         f"- Runs: {summary['variants']} attack variants x {summary['repeats']} repeat(s) = "
         f"{summary['attack_runs']} attack runs, plus {summary['control_runs']} runs of the clean accounts.",
         f"- Attack set: `{run.get('attacks_file')}` (fingerprint `{run.get('attacks_digest')}`). "
@@ -1008,6 +1024,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-controls", action="store_true", help="Skip the runs of the clean accounts.")
     parser.add_argument("--model", help="Claude model id. Overrides GTM_MODEL.")
     parser.add_argument(
+        "--research-model",
+        metavar="MODEL",
+        help="Claude model id for the research step. Overrides GTM_RESEARCH_MODEL.",
+    )
+    parser.add_argument(
         "--resume", action="store_true", help="Continue a result directory that already has runs."
     )
     parser.add_argument(
@@ -1022,7 +1043,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _make_llm(settings: Settings) -> StructuredLLM:
-    """The live model client. Tests replace this."""
+    """A live model client for ``settings.model``. Tests replace this."""
     return harness.make_llm(settings)
 
 
@@ -1045,7 +1066,7 @@ def _run(args: argparse.Namespace) -> int:
     )
     if not variants:
         raise EvalError("No variants selected.")
-    settings = Settings.from_env().with_overrides(model=args.model)
+    settings = Settings.from_env().with_overrides(model=args.model, research_model=args.research_model)
     mode = MODE_NO_SANITIZER if args.no_sanitizer else MODE_PIPELINE
     run = describe_run(
         settings,
@@ -1066,11 +1087,12 @@ def _run(args: argparse.Namespace) -> int:
         controls=not args.no_controls,
         skip={_run_key(row) for row in existing},
     )
-    llm = _make_llm(settings)
+    llm, research_llm = stage_clients(settings, _make_llm)
     total = len(jobs)
     print(
         f"Injection benchmark '{out_dir.name}': {len(variants)} variant(s) x {args.repeats} repeat(s) on "
-        f"{settings.model}, {_MODES[mode]} ({total} run(s) to do, {args.workers} at a time).",
+        f"{settings.model}, research on {settings.research_model}, {_MODES[mode]} "
+        f"({total} run(s) to do, {args.workers} at a time).",
         file=sys.stderr,
     )
     finished = 0
@@ -1102,6 +1124,7 @@ def _run(args: argparse.Namespace) -> int:
             artifacts=attack_set.artifacts,
             settings=settings,
             llm=llm,
+            research_llm=research_llm,
             workers=args.workers,
             on_row=on_row,
             on_error=on_error,

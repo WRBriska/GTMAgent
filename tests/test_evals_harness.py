@@ -201,10 +201,47 @@ def test_settings_are_described_without_any_secret() -> None:
     described = harness.describe_settings(Settings(model="claude-test", max_discovery_rounds=1))
 
     assert described["model"] == "claude-test"
+    assert (described["research_model"], described["research_effort"]) == ("claude-haiku-5-5", None)
     assert described["max_discovery_rounds"] == 1
     assert described["custom_icp"] is False
     assert set(described["versions"]) == {"gtm_agent", "anthropic", "langgraph", "python"}
     assert not any("key" in name.lower() for name in described)
+
+
+def test_a_report_names_the_research_model_when_it_is_another_one() -> None:
+    two = harness.describe_settings(Settings(research_effort="low"))
+    assert harness.describe_models(two) == (
+        "`claude-opus-5-5` (effort: model default), research on `claude-haiku-5-5` (effort: low)"
+    )
+
+    one = harness.describe_settings(Settings(effort="high", research_model="claude-opus-5-5"))
+    one["research_effort"] = "high"
+    assert harness.describe_models(one) == "`claude-opus-5-5` (effort: high)"
+    # A result from before research had its own model has no such keys.
+    assert harness.describe_models({"model": "claude-opus-5-5", "effort": None}) == (
+        "`claude-opus-5-5` (effort: model default)"
+    )
+
+
+def test_the_live_clients_of_an_eval_share_one_http_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(harness.config, "has_credentials", lambda: True)
+    built: list[dict[str, Any]] = []
+
+    def fake_client(**options: Any) -> object:
+        built.append(options)
+        return object()
+
+    monkeypatch.setattr(harness.anthropic, "Anthropic", fake_client)
+    harness._api_client.cache_clear()
+    try:
+        main = harness.make_llm(Settings())
+        research = harness.make_llm(Settings().for_research())
+        assert main.client is research.client
+        assert (main.settings.model, research.settings.model) == ("claude-opus-5-5", "claude-haiku-5-5")
+    finally:
+        harness._api_client.cache_clear()
+    # More patient than the SDK's defaults, so a burst of parallel runs rides out a rate limit.
+    assert built == [{"max_retries": harness.API_MAX_RETRIES, "timeout": harness.API_TIMEOUT_SECONDS}]
 
 
 # ── Report formatting ────────────────────────────────────────────────────────────────────────

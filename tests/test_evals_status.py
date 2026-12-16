@@ -294,12 +294,17 @@ def test_the_command_writes_rows_a_summary_and_a_report(
     saved = json.loads((out / "summary.json").read_text(encoding="utf-8"))
     assert saved["summary"]["accuracy"] == {"correct": 6, "total": 6, "rate": 1.0}
     assert saved["run"]["model"] == "claude-opus-5-5"
+    assert saved["run"]["research_model"] == "claude-haiku-5-5"
     assert saved["run"]["mode"] == "verdict"
     assert saved["run"]["cases"] == 3 and saved["run"]["repeats"] == 2
     assert len(saved["run"]["dataset_digest"]) == 16
 
     report = (out / "REPORT.md").read_text(encoding="utf-8")
     assert "# Status eval: smoke" in report
+    assert (
+        "- Model: `claude-opus-5-5` (effort: model default), research on `claude-haiku-5-5` "
+        "(effort: model default). At most 2 discovery round(s)."
+    ) in report
     assert "| Runs with the expected status | 6/6 (100.0%) |" in report
     assert "3 leads x 2 repeat(s) = 6 scored runs" in report
     assert "None: every run matched its label." in report
@@ -364,6 +369,28 @@ def test_resume_refuses_to_mix_rows_from_another_model(
 
     assert main([*arguments, "--resume", "--model", "claude-haiku-5-5"]) == 2
     assert "different model" in capsys.readouterr().err
+    assert main([*arguments, "--resume", "--research-model", "claude-sonnet-5-5"]) == 2
+    assert "different research_model" in capsys.readouterr().err
+
+
+def test_the_command_sends_research_to_the_research_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clients: dict[str, FakeLLM] = {}
+
+    def make(settings: Settings) -> FakeLLM:
+        return clients.setdefault(
+            settings.model, FakeLLM({Qualification: oracle(CASES)}, model=settings.model)
+        )
+
+    monkeypatch.setattr(status_eval, "_make_llm", make)
+    arguments = ["--out", str(tmp_path), "--only", "q01", "--repeats", "1"]
+    assert main([*arguments, "--name", "two", "--research-model", "claude-sonnet-5-5"]) == 0
+
+    assert clients["claude-sonnet-5-5"].schemas() == [ResearchBrief]
+    assert ResearchBrief not in clients["claude-opus-5-5"].schemas()
+    saved = json.loads((tmp_path / "two" / "config.json").read_text(encoding="utf-8"))
+    assert saved["research_model"] == "claude-sonnet-5-5"
 
 
 def test_report_recomputes_from_the_rows_on_disk(tmp_path: Path, scripted: dict[str, Any]) -> None:

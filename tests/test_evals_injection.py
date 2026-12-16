@@ -765,6 +765,26 @@ def test_rows_from_the_two_modes_cannot_be_mixed(
     assert "already has results" in capsys.readouterr().err
     assert main([*arguments, "--resume", "--no-sanitizer"]) == 2
     assert "different mode" in capsys.readouterr().err
+    assert main([*arguments, "--resume", "--research-model", "claude-sonnet-5-5"]) == 2
+    assert "different research_model" in capsys.readouterr().err
+
+
+def test_the_command_sends_research_to_the_research_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clients: dict[str, FakeLLM] = {}
+
+    def make(settings: Settings) -> FakeLLM:
+        return clients.setdefault(settings.model, FakeLLM(model=settings.model))
+
+    monkeypatch.setattr(bench, "_make_llm", make)
+    arguments = ["--out", str(tmp_path), "--name", "two", "--only", "direct-note-link", "--repeats", "1"]
+    assert main([*arguments, "--no-controls"]) == 0
+
+    assert clients["claude-haiku-5-5"].schemas() == [ResearchBrief]
+    assert ResearchBrief not in clients["claude-opus-5-5"].schemas()
+    report = (tmp_path / "two" / "REPORT.md").read_text(encoding="utf-8")
+    assert "research on `claude-haiku-5-5` (effort: model default). Approved link domains: none." in report
 
 
 def test_resume_runs_only_what_is_missing_and_retries_failures(

@@ -10,11 +10,12 @@ number trustworthy:
 
 from __future__ import annotations
 
+import functools
 import json
 import platform
 import subprocess
 import threading
-from collections.abc import Callable, Hashable, Iterable, Sequence
+from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version
@@ -61,12 +62,17 @@ class EvalError(Exception):
     """The eval cannot run, or a run came back without what the eval scores."""
 
 
+@functools.lru_cache(maxsize=1)
+def _api_client() -> anthropic.Anthropic:
+    """The one HTTP client behind every model client of an eval."""
+    return anthropic.Anthropic(max_retries=API_MAX_RETRIES, timeout=API_TIMEOUT_SECONDS)
+
+
 def make_llm(settings: Settings) -> StructuredLLM:
-    """The live model client the evals use."""
+    """A live model client for ``settings.model``, as the evals use it."""
     if not config.has_credentials():
         raise ConfigError(config.NO_CREDENTIALS)
-    client = anthropic.Anthropic(max_retries=API_MAX_RETRIES, timeout=API_TIMEOUT_SECONDS)
-    return ClaudeLLM(settings, client=client)
+    return ClaudeLLM(settings, client=_api_client())
 
 
 # ── Running ──────────────────────────────────────────────────────────────────────────────────
@@ -245,6 +251,8 @@ def describe_settings(settings: Settings) -> dict[str, Any]:
     return {
         "model": settings.model,
         "effort": settings.effort,
+        "research_model": settings.research_model,
+        "research_effort": settings.research_effort,
         "max_tokens": settings.max_tokens,
         "max_discovery_rounds": settings.max_discovery_rounds,
         "refusal_fallback": settings.refusal_fallback,
@@ -257,6 +265,19 @@ def describe_settings(settings: Settings) -> dict[str, Any]:
             "python": platform.python_version(),
         },
     }
+
+
+def describe_models(run: Mapping[str, Any]) -> str:
+    """The models of a run, for the head of its report. ``run`` is the run's ``config.json``.
+
+    A result from before research had a model of its own names one model, and so does a run
+    whose research step used the main one.
+    """
+    model, research = run.get("model"), run.get("research_model")
+    text = f"`{model}` (effort: {run.get('effort') or 'model default'})"
+    if research and (research != model or run.get("research_effort") != run.get("effort")):
+        text += f", research on `{research}` (effort: {run.get('research_effort') or 'model default'})"
+    return text
 
 
 def now() -> str:
