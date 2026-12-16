@@ -9,6 +9,7 @@ Examples
                                                       # let discovery put questions to you
     python main.py --batch examples/leads.csv         # run a file of leads and rank them
     python main.py --company "Acme" --data examples/accounts.json --format markdown --output acme.md
+    python main.py --trace                            # also print a line per span of the run
     python main.py --list                             # show the available sample accounts
 
 The report goes to standard output (or ``--output``); progress goes to standard error, so
@@ -30,7 +31,7 @@ from typing import Any
 
 import anthropic
 
-from . import __version__, config, mock_data, report
+from . import __version__, config, mock_data, report, tracing
 from .batch import DEFAULT_WORKERS, BatchResult, load_leads, run_batch
 from .config import Settings
 from .errors import ConfigError, GTMAgentError, describe_error
@@ -110,6 +111,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--output", metavar="FILE", help="Write the report to FILE instead of standard output."
     )
     output.add_argument("--quiet", action="store_true", help="No progress lines on standard error.")
+    output.add_argument(
+        "--trace",
+        nargs="?",
+        const=tracing.EXPORTERS[0],
+        choices=tracing.EXPORTERS,
+        metavar="EXPORTER",
+        help=(
+            "Export OpenTelemetry spans of the run (names, timing, token counts and cost; no lead or "
+            "model text). 'console', the default, prints a line per span on standard error; 'otlp' "
+            f"sends them to an OTLP/HTTP endpoint. Overrides {tracing.ENV_VAR}."
+        ),
+    )
     return parser
 
 
@@ -270,6 +283,9 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         icp=config.read_icp_file(args.icp_file) if args.icp_file else None,
     )
     llm, research_llm = stage_clients(settings, _make_llm)
+    exporter = args.trace or tracing.exporter_from_env()
+    if exporter:
+        tracing.setup_tracing(exporter)
     graph = build_graph(settings=settings, provider=provider, llm=llm, research_llm=research_llm)
     return _run_batch(args, graph, settings) if args.batch else _run_single(args, graph, settings)
 

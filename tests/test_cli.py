@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import io
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
 import anthropic
 import pytest
 
-from gtm_agent import cli, config
+from gtm_agent import cli, config, tracing
 from gtm_agent.errors import LLMRefusalError
 from gtm_agent.schemas import DiscoveryResult, Qualification, Recommendation, ResearchBrief
 from tests import fakes
@@ -324,6 +325,85 @@ def test_list_shows_the_samples_without_needing_credentials(
         "  • Halcyon Freight  (adversarial sample: planted prompt injections)",
         "(Any other name runs against synthesized, thin data.)",
     ]
+
+
+# ── Tracing ──────────────────────────────────────────────────────────────────────────────────
+@pytest.fixture
+def exporters(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The trace exporters the CLI sets up. Nothing is registered for the process."""
+    asked_for: list[str] = []
+    monkeypatch.setattr(tracing, "setup_tracing", lambda exporter: asked_for.append(exporter) or True)
+    return asked_for
+
+
+@pytest.mark.parametrize(
+    ("argv", "env", "expected"),
+    [
+        ([], None, []),
+        (["--trace"], None, ["console"]),
+        (["--trace", "otlp"], None, ["otlp"]),
+        (["--trace", "--company", "TinyFox Studio"], None, ["console"]),
+        ([], "otlp", ["otlp"]),
+        ([], "off", []),
+        (["--trace", "console"], "otlp", ["console"]),  # the option overrides the environment
+    ],
+)
+def test_the_trace_option_and_the_environment_choose_the_exporter(
+    llm: FakeLLM,
+    exporters: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    argv: list[str],
+    env: str | None,
+    expected: list[str],
+) -> None:
+    if env is not None:
+        monkeypatch.setenv("GTM_TRACING", env)
+    assert cli.main([*argv, "--quiet"]) == 0
+    assert exporters == expected
+
+
+def test_tracing_a_batch_is_set_up_once(llm: FakeLLM, exporters: list[str], tmp_path: Path) -> None:
+    leads = tmp_path / "leads.json"
+    leads.write_text(json.dumps([{"company": "Northwind Logistics"}, {"company": "TinyFox Studio"}]))
+    assert cli.main(["--batch", str(leads), "--trace", "--quiet"]) == 0
+    assert exporters == ["console"]
+
+
+def test_listing_accounts_sets_up_no_tracing(
+    exporters: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["--list", "--trace"]) == 0
+    assert exporters == []
+
+
+def test_an_exporter_that_does_not_exist_is_refused(
+    llm: FakeLLM, exporters: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["--trace", "jaeger"])
+    assert stopped.value.code == 2
+    assert "invalid choice: 'jaeger'" in capsys.readouterr().err
+
+    monkeypatch.setenv("GTM_TRACING", "jaeger")
+    assert cli.main(["--quiet"]) == 1
+    assert (
+        capsys.readouterr().err == "ERROR: GTM_TRACING must be one of console, otlp or off; got 'jaeger'.\n"
+    )
+    assert exporters == [] and llm.calls == []
+
+
+def test_a_missing_tracing_sdk_is_one_error_line_before_any_work(
+    llm: FakeLLM, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(tracing, "provider_registered", lambda: False)
+    monkeypatch.setitem(sys.modules, "opentelemetry.sdk.trace", None)  # the import fails, installed or not
+
+    assert cli.main(["--trace", "--quiet"]) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and llm.calls == []
+    assert err.startswith(
+        "ERROR: Tracing needs the OpenTelemetry SDK, which is not installed. Install it with"
+    )
 
 
 # ── Batch ────────────────────────────────────────────────────────────────────────────────────

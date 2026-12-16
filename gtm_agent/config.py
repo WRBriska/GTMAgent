@@ -23,6 +23,9 @@ Environment variables (all optional):
 - ``GTM_REFUSAL_FALLBACK``: ``0`` disables the server-side refusal fallback. Default on.
 - ``GTM_PROMPT_CACHE``: ``0`` turns prompt caching off. Default on.
 - ``GTM_ICP_FILE``: path to a text file that replaces the built-in ICP.
+
+The command line also reads ``GTM_TRACING`` (``console`` or ``otlp``); see
+:mod:`gtm_agent.tracing`. It is not a setting of a run, so it is not in :class:`Settings`.
 """
 
 from __future__ import annotations

@@ -21,7 +21,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# What gtm_agent.setup_tracing() needs to export spans.
+# What `--trace` and gtm_agent.setup_tracing() need to export spans.
 tracing = [
     "opentelemetry-sdk>=1.20,<2",
     "opentelemetry-exporter-otlp-proto-http>=1.20,<2",
