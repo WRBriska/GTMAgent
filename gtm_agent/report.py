@@ -23,6 +23,7 @@ _MD_ESCAPE = str.maketrans(
     {"\\": "\\\\", "[": "\\[", "]": "\\]", "`": "\\`", "|": "\\|", "<": "&lt;", ">": "&gt;"}
 )
 _ACTION_WIDTH = 60
+_NO_ANSWER = "(no answer)"
 
 
 # ── Shared helpers ───────────────────────────────────────────────────────────────────────────
@@ -60,6 +61,8 @@ def summarize(state: Mapping[str, Any]) -> str:
     ]
     if recommendation.get("priority"):
         parts.append(f"priority {recommendation['priority']}")
+    if state.get("pending_question"):
+        parts.append("WAITING FOR AN ANSWER")
     if (state.get("review") or {}).get("required"):
         parts.append("REVIEW REQUIRED")
     return ", ".join(parts)
@@ -101,8 +104,13 @@ def render_text(state: Mapping[str, Any]) -> str:
     disc = state.get("discovery") or {}
     rec = state.get("recommendation") or {}
     review = state.get("review") or {}
+    asked = state.get("questions_asked") or []
+    pending = state.get("pending_question")
 
     out = ["", _RULE, f"GTM AGENT REPORT — {company_name(state)}", _RULE]
+
+    if pending:
+        out += ["", "[?] WAITING FOR AN ANSWER. This run stopped to ask a person:", f"   • {pending}"]
 
     if review.get("required"):
         out += ["", "[!] HUMAN REVIEW REQUIRED before anyone acts on this report:"]
@@ -125,10 +133,16 @@ def render_text(state: Mapping[str, Any]) -> str:
         f"  Rationale: {qual.get('rationale', '')}",
     ]
 
-    if disc:
-        out += ["", "[Discovery]", f"  {disc.get('summary', '')}"]
+    if disc or asked:
+        out += ["", "[Discovery]"]
+        if disc:
+            out.append(f"  {disc.get('summary', '')}")
         out += [f"   ✓ {item.get('question')} → {item.get('answer')}" for item in disc.get("captured", [])]
         out += [f"   ? open: {question}" for question in disc.get("open_questions", [])]
+        out += [
+            f"   » asked the rep: {item.get('question')} → {item.get('answer') or _NO_ANSWER}"
+            for item in asked
+        ]
 
     out += ["", "[Recommendation]"]
     if rec:
@@ -145,6 +159,8 @@ def render_text(state: Mapping[str, Any]) -> str:
             out += [f"   • {point}" for point in rec["talking_points"]]
     elif qual.get("status") == "disqualified":
         out.append("  None — account was disqualified.")
+    elif pending:
+        out.append("  None yet — the run is waiting for an answer.")
     else:
         out.append("  None.")
 
@@ -225,8 +241,18 @@ def render_markdown(state: Mapping[str, Any]) -> str:
     disc = state.get("discovery") or {}
     rec = state.get("recommendation") or {}
     review = state.get("review") or {}
+    asked = state.get("questions_asked") or []
+    pending = state.get("pending_question")
 
     out = [f"# GTM agent report: {_md(company_name(state))}", ""]
+
+    if pending:
+        out += [
+            "> **Waiting for an answer.** This run stopped to ask a person:",
+            ">",
+            f"> - {_md(pending)}",
+            "",
+        ]
 
     if review.get("required"):
         out += ["> **Human review required** before anyone acts on this report.", ">"]
@@ -254,14 +280,21 @@ def render_markdown(state: Mapping[str, Any]) -> str:
         f"- **Rationale:** {_md(qual.get('rationale', ''))}",
     ]
 
-    if disc:
-        out += ["", "## Discovery", "", _md(disc.get("summary", ""))]
+    if disc or asked:
+        out += ["", "## Discovery"]
+        if disc:
+            out += ["", _md(disc.get("summary", ""))]
         if disc.get("captured"):
             out += ["", "**Captured**", ""]
             out += [f"- {_md(item.get('question'))}: {_md(item.get('answer'))}" for item in disc["captured"]]
         if disc.get("open_questions"):
             out += ["", "**Still open**", ""]
             out += [f"- {_md(question)}" for question in disc["open_questions"]]
+        if asked:
+            out += ["", "**Asked the rep**", ""]
+            out += [
+                f"- {_md(item.get('question'))}: {_md(item.get('answer') or _NO_ANSWER)}" for item in asked
+            ]
 
     out += ["", "## Recommendation", ""]
     if rec:
@@ -281,6 +314,8 @@ def render_markdown(state: Mapping[str, Any]) -> str:
             out += [f"- {_md(point)}" for point in rec["talking_points"]]
     elif qual.get("status") == "disqualified":
         out.append("None. The account was disqualified.")
+    elif pending:
+        out.append("None yet. The run is waiting for an answer.")
     else:
         out.append("None.")
 

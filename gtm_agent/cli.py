@@ -5,13 +5,15 @@ Examples
     python main.py                                    # the Northwind Logistics sample lead
     python main.py --company "BrightWave Health" --contact "Dana Cole" --title "VP Ops"
     python main.py --company "Halcyon Freight"        # sample with planted prompt injections
+    python main.py --company "BrightWave Health" --ask  # let discovery put questions to you
     python main.py --batch examples/leads.csv         # run a file of leads and rank them
     python main.py --company "Acme" --data examples/accounts.json --format markdown --output acme.md
     python main.py --list                             # show the available sample accounts
 
 The report goes to standard output (or ``--output``); progress goes to standard error, so
-``--format json`` can be piped. Exit status is 0 on success and 1 on failure; a batch fails if
-any lead in it failed.
+``--format json`` can be piped. With ``--ask``, discovery's questions are put on standard error
+and the answers are read from standard input, one line each. Exit status is 0 on success and 1
+on failure; a batch fails if any lead in it failed.
 
 Credentials come from ``ant auth login`` or ``ANTHROPIC_API_KEY`` (a ``.env`` file works).
 """
@@ -69,6 +71,11 @@ def build_parser() -> argparse.ArgumentParser:
     lead.add_argument("--email", help="Contact e-mail address.")
     lead.add_argument("--source", help="Lead source, such as 'Inbound demo request'.")
     lead.add_argument("--thread-id", help="Name for the run in the checkpointer. Default: a private one.")
+    lead.add_argument(
+        "--ask",
+        action="store_true",
+        help="Let discovery put questions to you here when the records cannot answer an open item.",
+    )
 
     batch = parser.add_argument_group("batch")
     batch.add_argument(
@@ -119,6 +126,29 @@ def _progress(enabled: bool, message: str) -> None:
         print(message, file=sys.stderr, flush=True)
 
 
+def _ask_on_terminal(question: dict[str, Any]) -> str | None:
+    """Put one of discovery's questions to whoever is at the terminal, and return what they type.
+
+    An empty line, or no more input, means there is no answer. The prompt goes to standard
+    error whatever ``--quiet`` says: it is a question, not progress.
+    """
+    account = question.get("account") or "this account"
+    print(
+        f"\n  ? A question about {account}. The model wrote it after reading account data, "
+        "so any link in it has been defanged:",
+        file=sys.stderr,
+    )
+    print(f"      {question.get('question', '')}", file=sys.stderr)
+    print("    Your answer (Enter for none): ", end="", file=sys.stderr, flush=True)
+    try:
+        line = sys.stdin.readline()
+    except (OSError, ValueError):
+        line = ""
+    if not line.endswith("\n"):
+        print(file=sys.stderr)  # input ended without a newline: finish the prompt's line
+    return line.strip() or None
+
+
 def _lead_from_args(args: argparse.Namespace) -> dict[str, Any]:
     given = {field: getattr(args, flag) for flag, field in _LEAD_FLAGS.items() if getattr(args, flag)}
     if given.get("company") or given.get("domain"):
@@ -159,7 +189,13 @@ def _run_single(args: argparse.Namespace, graph: Any, settings: Settings) -> int
         for line in update.get("log") or []:
             _progress(verbose, f"  · {line}")
 
-    state = run_gtm_agent(lead, thread_id=args.thread_id, graph=graph, on_update=on_update)
+    state = run_gtm_agent(
+        lead,
+        thread_id=args.thread_id,
+        graph=graph,
+        on_update=on_update,
+        on_question=_ask_on_terminal if args.ask else None,
+    )
     renderer = {"text": report.render_text, "json": report.render_json, "markdown": report.render_markdown}
     _emit(renderer[args.format](state), args.output, verbose=verbose)
     return 0
@@ -204,6 +240,8 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             parser.error(
                 f"--batch reads its leads from the file; remove {', '.join(clashing).replace('_', '-')}."
             )
+        if args.ask:
+            parser.error("--ask puts questions to one person about one lead; remove it or --batch.")
     if args.workers < 1:
         parser.error("--workers must be at least 1.")
 

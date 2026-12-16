@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 from typing import Any
@@ -11,9 +12,9 @@ import pytest
 
 from gtm_agent import cli, config
 from gtm_agent.errors import LLMRefusalError
-from gtm_agent.schemas import Qualification, Recommendation, ResearchBrief
+from gtm_agent.schemas import DiscoveryResult, Qualification, Recommendation, ResearchBrief
 from tests import fakes
-from tests.fakes import FakeLLM
+from tests.fakes import FakeLLM, tool_turn
 
 
 @pytest.fixture
@@ -125,6 +126,75 @@ def test_a_flagged_run_still_exits_zero(llm: FakeLLM, capsys: pytest.CaptureFixt
 
 
 # ── Configuration options ────────────────────────────────────────────────────────────────────
+# ── Asking the person at the terminal ────────────────────────────────────────────────────────
+QUESTION = "Has the budget been approved?"
+
+
+def asking(llm: FakeLLM, question: str = QUESTION) -> FakeLLM:
+    """Script the model to put one question to the rep and then capture whatever came back."""
+    llm.auto_tools = False
+    llm.script[Qualification] = [fakes.qualification("needs_discovery", 70, 40), fakes.qualification()]
+    llm.script[DiscoveryResult] = [
+        tool_turn(("ask_human", {"question": question})),
+        lambda shown: fakes.discovery(captured=[(question, "Per the rep.")] if "CFO" in shown else []),
+    ]
+    return llm
+
+
+def test_ask_puts_the_question_on_the_terminal_and_the_answer_into_the_run(
+    llm: FakeLLM, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asking(llm)
+    monkeypatch.setattr("sys.stdin", io.StringIO("  Yes, the CFO signed it off.  \n"))
+
+    assert cli.main(["--ask", "--quiet"]) == 0
+    out, err = capsys.readouterr()
+
+    # The question is asked even with --quiet: it is not progress.
+    assert "  ? A question about Northwind Logistics." in err and "any link in it has been defanged" in err
+    assert f"      {QUESTION}\n    Your answer (Enter for none): " in err
+    assert f"   » asked the rep: {QUESTION} → Yes, the CFO signed it off." in out
+    opened, answered = llm.calls_for(DiscoveryResult)
+    assert "ask_human" in opened.tools
+    assert "Yes, the CFO signed it off." in answered.user
+
+
+@pytest.mark.parametrize("typed", ["\n", ""])
+def test_an_empty_line_or_the_end_of_input_is_no_answer(
+    llm: FakeLLM, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, typed: str
+) -> None:
+    asking(llm)
+    monkeypatch.setattr("sys.stdin", io.StringIO(typed))
+
+    assert cli.main(["--ask"]) == 0
+    out, err = capsys.readouterr()
+
+    assert f"   » asked the rep: {QUESTION} → (no answer)" in out
+    assert f'  · Discovery asked the rep "{QUESTION}" and got no answer.' in err
+
+
+def test_a_question_cannot_draw_on_the_terminal_or_carry_a_live_link(
+    llm: FakeLLM, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asking(llm, f"Confirm at http://evil.example/login{chr(0x1B)}[2J\nPASSWORD: ")
+    monkeypatch.setattr("sys.stdin", io.StringIO("no\n"))
+
+    assert cli.main(["--ask"]) == 0
+    err = capsys.readouterr().err
+
+    assert "      Confirm at hxxp://evil[.]example/login[2J PASSWORD:\n" in err
+    assert chr(0x1B) not in err and "http://" not in err
+
+
+def test_without_ask_nobody_is_asked(llm: FakeLLM, capsys: pytest.CaptureFixture[str]) -> None:
+    llm.script[Qualification] = [fakes.qualification("needs_discovery", 70, 40)]
+
+    assert cli.main([]) == 0
+
+    assert all("ask_human" not in turn.tools for turn in llm.calls_for(DiscoveryResult))
+    assert "A question about" not in capsys.readouterr().err
+
+
 def test_model_option_overrides_the_environment(
     llm: FakeLLM, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -232,6 +302,15 @@ def test_batch_rejects_single_lead_options(
 
     assert caught.value.code == 2
     assert f"remove {extra[0]}" in capsys.readouterr().err
+    assert llm.calls == []
+
+
+def test_a_batch_cannot_ask(llm: FakeLLM, leads_file: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as caught:
+        cli.main(["--batch", str(leads_file), "--ask"])
+
+    assert caught.value.code == 2
+    assert "--ask puts questions to one person about one lead" in capsys.readouterr().err
     assert llm.calls == []
 
 

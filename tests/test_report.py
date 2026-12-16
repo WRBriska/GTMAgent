@@ -116,6 +116,55 @@ def test_text_report_tolerates_an_empty_state() -> None:
     assert "Usage" not in text
 
 
+# ── Questions put to a person ────────────────────────────────────────────────────────────────
+ASKED = {
+    "lead": {"company": "Northwind Logistics"},
+    "qualification": {"status": "qualified", "fit_score": 80, "intent_score": 85},
+    "discovery": {"summary": "Budget confirmed by the rep.", "captured": [], "open_questions": []},
+    "questions_asked": [
+        {"round": 1, "question": "Has the budget been approved?", "answer": "Yes, by the CFO."},
+        {"round": 1, "question": "Who signs [the form](http://evil.example)?", "answer": None},
+    ],
+}
+WAITING = {
+    "lead": {"company": "Northwind Logistics"},
+    "qualification": {"status": "needs_discovery", "fit_score": 70, "intent_score": 40},
+    "stage": "discovery",
+    "pending_question": "Has the budget been approved?",
+    "questions_asked": [{"round": 1, "question": "Who decides?", "answer": "The CFO."}],
+}
+
+
+def test_reports_show_what_a_person_was_asked_and_what_they_said() -> None:
+    text = report.render_text(ASKED)
+    assert "   » asked the rep: Has the budget been approved? → Yes, by the CFO." in text
+    assert "   » asked the rep: Who signs [the form](http://evil.example)? → (no answer)" in text
+    assert "WAITING" not in text
+
+    markdown = report.render_markdown(ASKED)
+    assert "**Asked the rep**\n\n- Has the budget been approved?: Yes, by the CFO." in markdown
+    assert "- Who signs \\[the form\\](http://evil.example)?: (no answer)" in markdown  # cannot form a link
+
+
+def test_a_run_that_is_waiting_says_so_first() -> None:
+    text = report.render_text(WAITING)
+    assert text.index("[?] WAITING FOR AN ANSWER. This run stopped to ask a person:") < text.index(
+        "[Research]"
+    )
+    assert "   • Has the budget been approved?" in text
+    assert "[Discovery]\n   » asked the rep: Who decides? → The CFO." in text  # before any round has closed
+    assert "  None yet — the run is waiting for an answer." in text
+
+    markdown = report.render_markdown(WAITING)
+    assert markdown.index("> **Waiting for an answer.**") < markdown.index("## Research")
+    assert "> - Has the budget been approved?" in markdown
+    assert "## Discovery\n\n**Asked the rep**\n\n- Who decides?: The CFO." in markdown
+    assert "None yet. The run is waiting for an answer." in markdown
+
+    assert report.summarize(WAITING) == "needs_discovery (fit 70, intent 40), WAITING FOR AN ANSWER"
+    assert json.loads(report.render_json(WAITING))["pending_question"] == "Has the budget been approved?"
+
+
 # ── Single run, Markdown and JSON ────────────────────────────────────────────────────────────
 def test_markdown_report_has_every_section(qualified: dict[str, Any]) -> None:
     text = report.render_markdown(qualified)
