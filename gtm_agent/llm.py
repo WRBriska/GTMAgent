@@ -84,6 +84,13 @@ class LLMResult:
     """The model that produced the response."""
     fallback_used: bool = False
     """True if the requested model declined and a fallback model answered."""
+    attempts: tuple[dict[str, Any], ...] = ()
+    """The model attempts behind this call, each ``{"model": ..., <token counters>}``.
+
+    One, unless a fallback model answered: then the declined attempt comes first. What a call
+    cost depends on which model each attempt ran on. An implementation that leaves this empty
+    is taken to have made one attempt, on :attr:`model`, with :attr:`usage`.
+    """
 
 
 @dataclass(frozen=True)
@@ -119,6 +126,8 @@ class LLMTurn:
     usage: dict[str, int] = field(default_factory=dict)
     model: str = ""
     fallback_used: bool = False
+    attempts: tuple[dict[str, Any], ...] = ()
+    """As :attr:`LLMResult.attempts`."""
 
 
 class StructuredLLM(Protocol):
@@ -266,22 +275,31 @@ def _loads(text: str) -> dict[str, Any]:
     return data
 
 
-def _read_usage(response: Any) -> tuple[dict[str, int], bool]:
-    """Return ``(usage, fallback_used)`` for a response.
+def _read_usage(response: Any, requested: str) -> tuple[dict[str, int], bool, tuple[dict[str, Any], ...]]:
+    """Return ``(usage, fallback_used, attempts)`` for a response to a request for ``requested``.
 
     With the refusal fallback, ``usage.iterations`` lists every attempt and the top-level
     counters cover only the one that produced the message, so the iterations are summed when
     present. A ``fallback_message`` entry means a fallback model served the response.
+    ``attempts`` keeps the counters of each attempt next to the model it ran on. An entry
+    names its own model; one that does not ran on the model that produced the message, or,
+    for the attempt a fallback replaced, on the model that was asked.
     """
     usage = getattr(response, "usage", None)
     iterations = list(_field(usage, "iterations") or []) if usage is not None else []
     entries = iterations or ([usage] if usage is not None else [])
-    totals = {"llm_calls": 1, **dict.fromkeys(_USAGE_KEYS, 0)}
-    for entry in entries:
-        for key in _USAGE_KEYS:
-            totals[key] += int(_field(entry, key) or 0)
+    served_by = str(getattr(response, "model", "") or requested)
     fallback_used = any(_field(entry, "type") == "fallback_message" for entry in iterations)
-    return totals, fallback_used
+    totals = {"llm_calls": 1, **dict.fromkeys(_USAGE_KEYS, 0)}
+    attempts: list[dict[str, Any]] = []
+    for entry in entries:
+        counts = {key: int(_field(entry, key) or 0) for key in _USAGE_KEYS}
+        for key, value in counts.items():
+            totals[key] += value
+        declined = fallback_used and _field(entry, "type") != "fallback_message"
+        model = _field(entry, "model") or (requested if declined else served_by)
+        attempts.append({"model": str(model), **counts})
+    return totals, fallback_used, tuple(attempts)
 
 
 class ClaudeLLM:
@@ -307,12 +325,13 @@ class ClaudeLLM:
         response = self._request(system, [{"role": "user", "content": user}], json_schema_for(schema))
         self._check_stop_reason(response)
         output = validate_output(schema, _loads(_response_text(response)))
-        usage, fallback_used = _read_usage(response)
+        usage, fallback_used, attempts = _read_usage(response, self.settings.model)
         return LLMResult(
             output=output,
             usage=usage,
             model=str(getattr(response, "model", "") or self.settings.model),
             fallback_used=fallback_used,
+            attempts=attempts,
         )
 
     def converse(
@@ -333,7 +352,7 @@ class ClaudeLLM:
             system, list(messages), json_schema_for(schema), tools=tuple(tools), allow_tools=allow_tools
         )
         self._check_stop_reason(response)
-        usage, fallback_used = _read_usage(response)
+        usage, fallback_used, attempts = _read_usage(response, self.settings.model)
         content = _echo_content(response)
         calls = _tool_calls(content)
         if calls and not allow_tools:
@@ -345,6 +364,7 @@ class ClaudeLLM:
             usage=usage,
             model=str(getattr(response, "model", "") or self.settings.model),
             fallback_used=fallback_used,
+            attempts=attempts,
         )
 
     # ── request ──────────────────────────────────────────────────────────────────────────────

@@ -269,6 +269,37 @@ def test_usage_comes_from_the_response() -> None:
     }
     assert result.fallback_used is False
     assert result.model == "claude-opus-5-5"
+    # One attempt, on the model that answered: what the call cost depends on it.
+    assert result.attempts == ({"model": "claude-opus-5-5", **without_calls(result.usage)},)
+
+
+def without_calls(usage: dict[str, int]) -> dict[str, int]:
+    return {key: value for key, value in usage.items() if key != "llm_calls"}
+
+
+def test_an_attempt_runs_on_the_model_asked_for_when_the_response_names_none() -> None:
+    settings = Settings(model="claude-haiku-5-5")
+    result = ask(ClaudeLLM(settings, client=FakeClient(messages=[message(VERDICT, model="")])))
+
+    assert [attempt["model"] for attempt in result.attempts] == ["claude-haiku-5-5"]
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_each_attempt_of_a_fallback_keeps_its_own_model(named: bool) -> None:
+    # The declined attempt is billed at the price of the model that was asked, the answer at
+    # the price of the model that gave it. An entry that names no model is placed the same way.
+    first = {"model": "claude-opus-5-5"} if named else {}
+    second = {"model": "claude-opus-4-8"} if named else {}
+    iterations = [
+        SimpleNamespace(type="message", input_tokens=1000, output_tokens=0, **first),
+        SimpleNamespace(type="fallback_message", input_tokens=1100, output_tokens=300, **second),
+    ]
+    reply = message(VERDICT, model="claude-opus-4-8", usage=fakes.usage(1100, 300, iterations=iterations))
+    result = ask(ClaudeLLM(Settings(), client=FakeClient(beta=[reply])))
+
+    assert [
+        (attempt["model"], attempt["input_tokens"], attempt["output_tokens"]) for attempt in result.attempts
+    ] == [("claude-opus-5-5", 1000, 0), ("claude-opus-4-8", 1100, 300)]
 
 
 def test_fallback_attempts_are_all_counted() -> None:
@@ -435,6 +466,7 @@ def test_after_a_refusal_fallback_the_declining_models_blocks_are_not_sent_back(
     assert [call.id for call in turn.tool_calls] == ["toolu_new"]
     assert turn.fallback_used is True and turn.model == "claude-opus-4-8"
     assert turn.usage["input_tokens"] == 1000
+    assert [attempt["model"] for attempt in turn.attempts] == ["claude-opus-5-5", "claude-opus-4-8"]
 
 
 def test_a_tool_turn_steps_down_to_plain_json_like_any_other_request() -> None:
