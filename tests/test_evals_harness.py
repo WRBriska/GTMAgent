@@ -11,7 +11,13 @@ import pytest
 
 from evals import harness
 from gtm_agent import Settings
-from gtm_agent.errors import ConfigError, LLMOutputError, LLMRefusalError, LLMTruncatedError
+from gtm_agent.errors import (
+    ConfigError,
+    LLMOutputError,
+    LLMRefusalError,
+    LLMTruncatedError,
+    describe_error,
+)
 from tests import fakes
 
 
@@ -108,6 +114,86 @@ def test_failures_are_classified(error: Exception, expected: str) -> None:
 
 def test_a_timeout_is_its_own_class() -> None:
     assert harness.classify_error(fakes.timeout_error()) == "timeout"
+
+
+# ── What a result keeps of a failure ─────────────────────────────────────────────────────────
+# The API's own words about a failure can name a request or say something about the account.
+_API_TEXT = "Error code: 400 - this account cannot do that (request req_0123456789)"
+_API_BODY = {
+    "type": "error",
+    "error": {"type": "invalid_request_error", "message": "This account cannot do that."},
+    "request_id": "req_0123456789",
+}
+
+
+def test_an_api_error_is_recorded_by_its_status_and_type_alone() -> None:
+    error = fakes.api_error(anthropic.BadRequestError, 400, _API_TEXT, body=_API_BODY)
+
+    assert harness.recorded_error(error) == "Anthropic API error 400 (invalid_request_error)"
+    assert "req_0123456789" in describe_error(error)
+
+
+@pytest.mark.parametrize(
+    "error_type, status, expected",
+    [
+        (anthropic.PermissionDeniedError, 403, "Anthropic API error 403 (invalid_request_error)"),
+        (anthropic.NotFoundError, 404, "Anthropic API error 404 (invalid_request_error)"),
+        (anthropic.InternalServerError, 500, "Anthropic API error 500 (invalid_request_error)"),
+    ],
+)
+def test_every_kind_of_api_status_error_loses_its_message(
+    error_type: type[anthropic.APIStatusError], status: int, expected: str
+) -> None:
+    error = fakes.api_error(error_type, status, _API_TEXT, body=_API_BODY)
+
+    assert harness.recorded_error(error) == expected
+
+
+@pytest.mark.parametrize("body", [None, "<html>Bad gateway</html>", {"error": "overloaded"}, {"error": {}}])
+def test_an_api_error_with_no_type_in_its_body_is_recorded_by_its_status(body: object) -> None:
+    error = fakes.api_error(anthropic.InternalServerError, 502, _API_TEXT, body=body)
+
+    assert harness.recorded_error(error) == "Anthropic API error 502"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        LLMRefusalError("cyber"),
+        LLMOutputError("not JSON"),
+        ConfigError("no credentials"),
+        fakes.api_error(anthropic.AuthenticationError, 401, _API_TEXT, body=_API_BODY),
+        fakes.api_error(anthropic.RateLimitError, 429, _API_TEXT, body=_API_BODY),
+        fakes.timeout_error(),
+        RuntimeError("boom"),
+    ],
+)
+def test_a_failure_described_in_our_own_words_is_recorded_as_described(error: Exception) -> None:
+    recorded = harness.recorded_error(error)
+
+    assert recorded == describe_error(error)
+    assert "req_0123456789" not in recorded
+
+
+def test_what_an_error_record_leaves_out_is_printed_when_the_run_fails(capsys: Any) -> None:
+    def run(job: int) -> dict[str, Any]:
+        raise fakes.api_error(anthropic.BadRequestError, 400, _API_TEXT, body=_API_BODY)
+
+    _, errors, _ = harness.run_jobs([1], run, label=_label, workers=1)
+
+    assert errors == [
+        {"job": 1, "error_class": "api_error", "error": "Anthropic API error 400 (invalid_request_error)"}
+    ]
+    assert capsys.readouterr().err == f"  Not recorded: Anthropic API error 400: {_API_TEXT}\n"
+
+
+def test_a_failure_recorded_whole_prints_nothing_more(capsys: Any) -> None:
+    def run(job: int) -> dict[str, Any]:
+        raise LLMRefusalError("cyber")
+
+    harness.run_jobs([1], run, label=_label, workers=1)
+
+    assert capsys.readouterr().err == ""
 
 
 def test_without_credentials_the_live_client_is_not_built(monkeypatch: pytest.MonkeyPatch) -> None:

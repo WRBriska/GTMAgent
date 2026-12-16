@@ -14,6 +14,7 @@ import functools
 import json
 import platform
 import subprocess
+import sys
 import threading
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -95,6 +96,22 @@ def classify_error(exc: BaseException) -> str:
     return "harness_error"
 
 
+def recorded_error(exc: BaseException) -> str:
+    """What ``errors.jsonl`` keeps of a failure.
+
+    A result directory is published. Of an error the API answered with, it keeps the status
+    code and the error type and not the message, which can name a request or say something
+    about the account. The whole description is printed once, when the run fails.
+    """
+    fixed_text = (anthropic.AuthenticationError, anthropic.RateLimitError)
+    if isinstance(exc, anthropic.APIStatusError) and not isinstance(exc, fixed_text):
+        body = exc.body if isinstance(exc.body, Mapping) else {}
+        error = body.get("error")
+        kind = error.get("type") if isinstance(error, Mapping) else None
+        return f"Anthropic API error {exc.status_code}" + (f" ({kind})" if isinstance(kind, str) else "")
+    return describe_error(exc)
+
+
 def run_jobs(
     jobs: Sequence[Job],
     run: Callable[[Job], dict[str, Any]],
@@ -107,7 +124,8 @@ def run_jobs(
     """Run every job on a thread pool. Returns ``(rows, errors, not_started)``.
 
     ``run(job)`` returns the job's row or raises. A job that raises becomes an error record made
-    of ``label(job)`` plus ``error_class`` and ``error``. ``on_row`` and ``on_error`` are called
+    of ``label(job)`` plus ``error_class`` and ``error`` (see :func:`recorded_error`; what the
+    record leaves out goes to standard error). ``on_row`` and ``on_error`` are called
     in the calling thread as each job finishes, so the caller can write results to disk one at
     a time. After a failure in :data:`FATAL_ERRORS` no further job starts; those are counted in
     ``not_started``.
@@ -124,7 +142,10 @@ def run_jobs(
         except Exception as exc:  # one case's failure must not take the eval down
             if isinstance(exc, FATAL_ERRORS):
                 stop.set()
-            return "error", {**label(job), "error_class": classify_error(exc), "error": describe_error(exc)}
+            recorded, described = recorded_error(exc), describe_error(exc)
+            if described != recorded:
+                print(f"  Not recorded: {described}", file=sys.stderr, flush=True)
+            return "error", {**label(job), "error_class": classify_error(exc), "error": recorded}
 
     rows: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []

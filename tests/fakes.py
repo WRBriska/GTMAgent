@@ -316,10 +316,12 @@ class FakeClient:
         self.beta = SimpleNamespace(messages=_Endpoint(beta))
 
 
-def api_error(error_type: type[anthropic.APIStatusError], status: int, text: str = "request failed") -> Any:
+def api_error(
+    error_type: type[anthropic.APIStatusError], status: int, text: str = "request failed", body: object = None
+) -> Any:
     """Build one of the SDK's HTTP status errors without making a request."""
     request = _httpx.Request("POST", "https://api.anthropic.com/v1/messages")
-    return error_type(text, response=_httpx.Response(status, request=request), body=None)
+    return error_type(text, response=_httpx.Response(status, request=request), body=body)
 
 
 def bad_request(text: str = "invalid request") -> anthropic.BadRequestError:

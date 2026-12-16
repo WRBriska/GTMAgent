@@ -28,7 +28,7 @@ A result directory under [`results/status/`](results/status) holds:
 | `REPORT.md` | The numbers, for reading. |
 | `summary.json` | The same numbers, for tools. |
 | `runs.jsonl` | One row per run: status, scores, the verdict after each discovery round, the agent's rationale, token usage and cost by model, seconds. Written as each run finishes. |
-| `errors.jsonl` | Runs that failed before a verdict (refusal, truncation, API error). They are not scored as wrong answers, and `--resume` runs them again. |
+| `errors.jsonl` | Runs that failed before a verdict (refusal, truncation, API error). They are not scored as wrong answers, and `--resume` runs them again. Of an error the API answered with, the file keeps the status code and the error type; the API's message is printed when the run fails and is not saved. |
 | `config.json` | The two models, settings, dataset fingerprint, commit and package versions. `--resume` refuses to add rows produced under a different model, research model, mode or dataset. |
 
 What the report measures:
