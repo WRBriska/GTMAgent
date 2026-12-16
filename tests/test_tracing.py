@@ -7,11 +7,17 @@ the order they run in. One test starts a fresh process to check the real thing e
 
 from __future__ import annotations
 
+import inspect
+import json
+import os
 import subprocess
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 
+import anthropic
 import pytest
 from opentelemetry import trace
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
@@ -19,7 +25,16 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor, SpanExporter, Sp
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import StatusCode
 
-from gtm_agent import resume_gtm_agent, run_batch, run_gtm_agent, setup_tracing, tracing
+from gtm_agent import (
+    ClaudeLLM,
+    Settings,
+    build_graph,
+    resume_gtm_agent,
+    run_batch,
+    run_gtm_agent,
+    setup_tracing,
+    tracing,
+)
 from gtm_agent.errors import ConfigError, LLMError
 from gtm_agent.schemas import DiscoveryResult, Qualification, Recommendation, ResearchBrief
 from tests import fakes
@@ -38,12 +53,18 @@ USAGE_OF_ONE_CALL = {
 
 
 @pytest.fixture
-def exported(monkeypatch: pytest.MonkeyPatch) -> InMemorySpanExporter:
+def provider(monkeypatch: pytest.MonkeyPatch) -> TracerProvider:
+    """A tracer provider of the test's own, which the agent's spans go to."""
+    own = TracerProvider(shutdown_on_exit=False)
+    monkeypatch.setattr(tracing, "_tracer", lambda: own.get_tracer(tracing.TRACER_NAME))
+    return own
+
+
+@pytest.fixture
+def exported(provider: TracerProvider) -> InMemorySpanExporter:
     """Record the agent's spans. They come back in the order they ended."""
     exporter = InMemorySpanExporter()
-    provider = TracerProvider(shutdown_on_exit=False)
     provider.add_span_processor(SimpleSpanProcessor(exporter))
-    monkeypatch.setattr(tracing, "_tracer", lambda: provider.get_tracer(tracing.TRACER_NAME))
     return exporter
 
 
@@ -299,6 +320,52 @@ def test_an_answer_given_through_a_callback_keeps_the_run_in_one_span(
     assert attributes(root)["gtm.questions_asked"] == 1 and attributes(root)["gtm.status"] == "qualified"
 
 
+# ── The Claude SDK's own spans ───────────────────────────────────────────────────────────────
+def test_the_sdks_request_span_is_under_the_node_that_made_the_request(
+    provider: TracerProvider, exported: InMemorySpanExporter
+) -> None:
+    if "open_telemetry" not in inspect.signature(anthropic.Anthropic.__init__).parameters:
+        pytest.skip("this release of the Anthropic SDK does not trace its requests")
+    http = fakes._httpx
+    headers: list[dict[str, str]] = []
+
+    def respond(request: Any) -> Any:
+        headers.append({name.lower(): value for name, value in request.headers.items()})
+        body = {
+            "id": "msg_test",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-opus-5-5",
+            "content": [{"type": "text", "text": json.dumps(fakes.research())}],
+            "stop_reason": "end_turn",
+            "stop_sequence": None,
+            "usage": {"input_tokens": 10, "output_tokens": 5},
+        }
+        return http.Response(200, json=body)
+
+    # The real client and SDK, with the network replaced: nothing leaves the process.
+    client = anthropic.Anthropic(
+        api_key="test-key",
+        http_client=http.Client(transport=http.MockTransport(respond)),
+        open_telemetry={"tracer_provider": provider},
+    )
+    graph = build_graph(settings=Settings(), llm=ClaudeLLM(Settings(), client=client))
+    run_gtm_agent(NORTHWIND, graph=graph, stop_before=["qualify"])
+
+    request, node = one(exported, "anthropic.messages.create"), one(exported, "gtm.node.research")
+    assert request.parent is not None and request.parent.span_id == node.context.span_id
+    assert request.context.trace_id == one(exported, "gtm.run").context.trace_id
+    # The SDK hands the trace on to the API, which is what lets server-side spans join it.
+    sent = headers[0]["traceparent"].split("-")
+    assert sent[1:3] == [f"{request.context.trace_id:032x}", f"{request.context.span_id:016x}"]
+    # Its default is metadata only too: neither the prompt nor the answer is on the span.
+    everything = everything_exported(exported)
+    assert "Northwind" not in everything and "mid-market" not in everything
+    # The SDK counts tokens under gen_ai.usage.*, the agent under gtm.usage.*: no token is counted twice.
+    assert "gen_ai.usage.input_tokens" in attributes(request)
+    assert not any(key.startswith("gen_ai.") for key in attributes(node))
+
+
 # ── Discovery's tools ────────────────────────────────────────────────────────────────────────
 def test_each_tool_call_is_a_span_under_its_node(make_graph, exported: InMemorySpanExporter) -> None:
     llm = FakeLLM({Qualification: [NEEDS_DISCOVERY, fakes.qualification()]})  # calls both data tools
@@ -552,10 +619,23 @@ print(state["qualification"]["status"])
 """
 
 
-def test_console_tracing_end_to_end_in_a_fresh_process() -> None:
-    finished = subprocess.run(
-        [sys.executable, "-c", _SCRIPT], cwd=REPO, capture_output=True, text=True, timeout=120, check=False
+def fresh_process(script: str, **env: str) -> subprocess.CompletedProcess[str]:
+    """Run ``script`` in a new interpreter, with no OpenTelemetry settings from the developer's shell."""
+    # An empty value also wins over a local .env, which the package loads without overriding.
+    neutral = {"OTEL_SDK_DISABLED": "false", "OTEL_SERVICE_NAME": "", "OTEL_TRACES_SAMPLER": ""}
+    return subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=REPO,
+        env={**os.environ, **neutral, **env},
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
     )
+
+
+def test_console_tracing_end_to_end_in_a_fresh_process() -> None:
+    finished = fresh_process(_SCRIPT)
     assert finished.returncode == 0, finished.stderr
     assert finished.stdout.strip() == "qualified"
 
@@ -572,3 +652,74 @@ def test_console_tracing_end_to_end_in_a_fresh_process() -> None:
     assert len({line.split()[1] for line in lines}) == 1  # one trace id on every line
     assert " gtm.status=qualified " in lines[-1] and " gtm.usage.llm_calls=3 " in lines[-1]
     assert "Northwind" not in finished.stderr
+
+
+_OTLP_SCRIPT = """
+from gtm_agent import Settings, build_graph, run_gtm_agent, setup_tracing
+from tests.fakes import FakeLLM
+
+assert setup_tracing("otlp") is True
+run_gtm_agent({"company": "Northwind Logistics"}, graph=build_graph(settings=Settings(), llm=FakeLLM()))
+"""
+
+
+def test_otlp_tracing_end_to_end_to_a_local_endpoint() -> None:
+    pytest.importorskip("opentelemetry.exporter.otlp.proto.http.trace_exporter")
+    from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
+
+    received: list[tuple[str, str, bytes]] = []
+
+    class Collector(BaseHTTPRequestHandler):
+        """Stands in for an OpenTelemetry collector on this machine."""
+
+        def do_POST(self) -> None:
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            received.append((self.path, self.headers.get("Content-Type") or "", body))
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args: Any) -> None:
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Collector)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    endpoint = f"http://127.0.0.1:{server.server_port}"
+    try:
+        finished = fresh_process(
+            _OTLP_SCRIPT,
+            OTEL_EXPORTER_OTLP_ENDPOINT=endpoint,
+            OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=f"{endpoint}/v1/traces",
+            OTEL_EXPORTER_OTLP_HEADERS="",
+            OTEL_EXPORTER_OTLP_TRACES_HEADERS="",
+            OTEL_EXPORTER_OTLP_COMPRESSION="none",
+            NO_PROXY="127.0.0.1",
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert finished.returncode == 0, finished.stderr
+
+    # The spans are batched, and what is left is sent when the process exits.
+    assert received and {path for path, _, _ in received} == {"/v1/traces"}
+    assert {content_type for _, content_type, _ in received} == {"application/x-protobuf"}
+    names: list[str] = []
+    services: set[str] = set()
+    for _, _, body in received:
+        for resource_spans in ExportTraceServiceRequest.FromString(body).resource_spans:
+            services.update(
+                item.value.string_value
+                for item in resource_spans.resource.attributes
+                if item.key == "service.name"
+            )
+            names.extend(span.name for scope in resource_spans.scope_spans for span in scope.spans)
+    assert services == {"gtm-agent"}
+    assert sorted(names) == [
+        "gtm.node.guard",
+        "gtm.node.intake",
+        "gtm.node.qualify",
+        "gtm.node.recommend",
+        "gtm.node.research",
+        "gtm.run",
+    ]
+    assert not any(b"Northwind" in body for _, _, body in received)
