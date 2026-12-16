@@ -5,7 +5,8 @@ Examples
     python main.py                                    # the Northwind Logistics sample lead
     python main.py --company "BrightWave Health" --contact "Dana Cole" --title "VP Ops"
     python main.py --company "Halcyon Freight"        # sample with planted prompt injections
-    python main.py --company "BrightWave Health" --ask  # let discovery put questions to you
+    python main.py --company "Lumen Dental Group" --data examples/accounts.json --ask
+                                                      # let discovery put questions to you
     python main.py --batch examples/leads.csv         # run a file of leads and rank them
     python main.py --company "Acme" --data examples/accounts.json --format markdown --output acme.md
     python main.py --list                             # show the available sample accounts

@@ -1,12 +1,14 @@
 # Go To Market (GTM) Agent
 
 A **LangGraph + Claude** agent that works a sales lead end to end. Given a lead, it researches
-the account, scores it against your ideal customer profile (ICP), closes information gaps from
-call transcripts, and drafts the next best action with an outreach message. It runs one lead or
-a file of leads, and it treats everything it reads from outside as untrusted.
+the account, scores it against your ideal customer profile (ICP), closes information gaps by
+choosing what to look up (call transcripts, older CRM history, or a question to the rep), and
+drafts the next best action with an outreach message. It runs one lead or a file of leads, and
+it treats everything it reads from outside as untrusted.
 
 ```
-intake → research → qualify ⇄ discovery → recommend → guard
+intake → research → qualify ⇄ discovery ⇄ its tools
+                        └→ recommend → guard
 ```
 
 The CRM, enrichment, buying-signal and call-transcript systems are mocked with sample accounts,
@@ -28,6 +30,9 @@ python main.py --company "TinyFox Studio"    # gets disqualified: too small, no 
 python main.py --company "Halcyon Freight"   # sample account with planted prompt injections
 python main.py --batch examples/leads.csv    # run a file of leads and rank them
 python main.py --list                        # show the sample accounts
+
+# Let discovery put a question to you when the records cannot settle an open item
+python main.py --company "Lumen Dental Group" --data examples/accounts.json --ask
 ```
 
 Any company name works. An account the data provider has no record of runs on a thin
@@ -42,6 +47,7 @@ placeholder record, so the verdict reflects the missing data instead of a guess.
 | `--company`, `--domain` | The account. One of them is enough; the domain is used for the lookup when given. |
 | `--contact`, `--title`, `--email`, `--source` | Optional details about the person and where the lead came from. |
 | `--thread-id ID` | Name the run so its checkpoints are kept. Default: a private run. |
+| `--ask` | Let discovery put questions to you at the terminal. One lead only, not with `--batch`. |
 | `--batch FILE` | Run every lead in a `.csv` or `.json` file and rank the results. |
 | `--workers N` | Leads to run at once in a batch. Default 4. Lower it if the API rate-limits you. |
 | `--data FILE` | JSON file of account records to use in place of the built-in samples. |
@@ -70,6 +76,10 @@ The report goes to standard output (or `--output`) and progress goes to standard
 output can be piped. Exit status: `0` success, `1` failure (a batch fails if any lead in it
 failed), `2` bad arguments, `130` interrupted.
 
+With `--ask`, a question appears on standard error, also with `--quiet`, and the answer is read
+from standard input, one line for each question. Enter alone means there is no answer, and the
+run goes on with what is on file. A run asks at most `GTM_MAX_HUMAN_QUESTIONS` questions.
+
 **Leads file.** A CSV needs a header row. `company`, `domain`, `contact`, `title`, `email` and
 `source` are recognized, along with common variants such as `website` or `job_title`; any other
 column is passed to the agent as extra context. A JSON file holds a list of lead objects, or
@@ -77,7 +87,8 @@ column is passed to the agent as extra context. A JSON file holds a list of lead
 [examples/leads.csv](examples/leads.csv).
 
 **Account data file.** A JSON list of records, or `{"accounts": [...]}`. Each record has a
-`company` and may have `domain`, `firmographics`, `signals`, `crm` and `transcripts`. Accounts
+`company` and may have `domain`, `firmographics`, `signals`, `crm`, `transcripts` and
+`crm_history`. Accounts
 are matched exactly, on the domain or on the name without its legal suffix. See
 [examples/accounts.json](examples/accounts.json).
 
@@ -145,6 +156,8 @@ A lead is a mapping with at least a `company` or a `domain`. The final state hol
 | `research` | `company_overview`, `industry`, `estimated_size`, `buying_signals`, `icp_fit_notes`, `key_people`, and the provider's data under `raw`. |
 | `qualification` | `status` (`qualified`, `needs_discovery` or `disqualified`), `fit_score` and `intent_score` (0 to 100), `rationale`, `missing_info`. |
 | `discovery` | `captured` question/answer pairs, `open_questions`, `summary`. Empty if discovery did not run. |
+| `discovery_lookups` | What discovery looked up, one `{round, tool, ok, ...}` for each tool call. |
+| `questions_asked`, `pending_question` | The questions put to a person as `{round, question, answer}`, and the one a paused run is waiting on. |
 | `recommendation` | `next_best_action`, `priority`, `outreach_channel`, `outreach_subject`, `outreach_body`, `talking_points`. Empty when disqualified. |
 | `review` | `{"required": bool, "reasons": [...]}`: whether a person should check the run before acting on it. |
 | `security_events` | Every injection signal as `{stage, source, detector, detail}`. |
@@ -175,6 +188,38 @@ except anthropic.RateLimitError:
 Without a `thread_id` a run is private and its checkpoints are dropped when it ends. Running
 another lead on an existing `thread_id` starts over; nothing carries across.
 
+**Let discovery ask a person.** Asking is off unless you turn it on for a run. With an
+`on_question` callback, the run calls it with each question and goes on with what it returns.
+With `ask_human=True` and no callback, the run stops at its first question (a LangGraph
+interrupt) and waits in the checkpointer until you resume it with the answer, from the same
+process or, with a durable checkpointer, from another one.
+
+```python
+from gtm_agent import MockProvider, build_graph, resume_gtm_agent, run_gtm_agent
+
+graph = build_graph(provider=MockProvider.from_json("examples/accounts.json"))
+lead = {"company": "Lumen Dental Group"}
+
+
+# Answer in the same call. Return None when there is no answer.
+def ask_rep(question: dict) -> str | None:
+    return input(f"{question['account']}: {question['question']}\n> ") or None
+
+
+state = run_gtm_agent(lead, graph=graph, on_question=ask_rep)
+
+# Or stop at each question and answer it later.
+state = run_gtm_agent(lead, graph=graph, thread_id="acct-7", ask_human=True)
+while state["pending_question"]:
+    answer = ...  # show state["pending_question"] to the rep and collect what they say
+    state = resume_gtm_agent("acct-7", graph=graph, answer=answer)  # "" means no answer
+```
+
+A run asks at most `GTM_MAX_HUMAN_QUESTIONS` questions (default 2), one at a time, and a batch
+never asks. The question is the model's own text, written after it read account data, so it is
+cleaned, put on one line, cut at 500 characters and its links are defanged before your code
+sees it. The answer goes to the model as data like any other record.
+
 **Batches.** `run_batch` works leads concurrently on one graph. One lead's failure does not stop
 the others, and a failure that would repeat for every lead (rejected credentials, unknown model)
 stops the batch from starting new runs.
@@ -189,7 +234,9 @@ for result in rank_results(results):  # best prospects first, failures last
 
 **Your own data sources.** Implement the four read-only lookups of `AccountDataProvider` and
 pass the object to `build_graph`. `identifier` is the lead's domain if it has one, otherwise its
-company name. The agent sanitizes whatever the provider returns.
+company name. The agent sanitizes whatever the provider returns. A fifth lookup,
+`get_crm_history`, is optional: discovery offers the CRM-history tool only when the provider
+has it.
 
 ```python
 from gtm_agent import build_graph
@@ -200,6 +247,7 @@ class MyProvider:
     def search_buying_signals(self, identifier: str) -> list[str]: ...  # one string per signal
     def get_crm_record(self, identifier: str) -> dict: ...  # stage, owner, notes
     def get_call_transcripts(self, identifier: str) -> list[dict]: ...  # {"date": ..., "snippet": ...}
+    def get_crm_history(self, identifier: str) -> list[dict]: ...  # optional: {"date", "type", "summary"}
 
 
 graph = build_graph(provider=MyProvider())
@@ -215,7 +263,7 @@ configuration, or a model response that was refused, cut off or malformed, and t
 START → intake → research → qualify
                                ├─ qualified ───────────────────────→ recommend → guard → END
                                ├─ disqualified ───────────────────────────────→ guard → END
-                               └─ needs_discovery → discovery
+                               └─ needs_discovery → discovery ⇄ discovery_tools
                                                        ├─ learned something → qualify (again)
                                                        └─ nothing new ─────→ recommend → guard → END
 ```
@@ -225,21 +273,38 @@ START → intake → research → qualify
 | `intake` | Checks that the lead names an account, sanitizes it, and clears whatever an earlier run left on the thread. | no |
 | `research` | Pulls firmographics, buying signals and the CRM record, and distills a factual brief. | yes |
 | `qualify` | Scores fit and intent against the ICP and returns a status. | yes |
-| `discovery` | Answers the qualifier's open items from call transcripts and lists what is still open. | yes, unless there are no transcripts |
+| `discovery` | Takes one model turn of the discovery conversation: the model calls tools, or reports what it captured and what is still open. | yes, unless nothing is on file and nobody can be asked |
+| `discovery_tools` | Runs the tool calls of that turn and hands back the results. A question for a person pauses the run here until it is answered. | no |
 | `recommend` | Writes the next best action, the outreach draft and talking points. | yes |
 | `guard` | Removes unapproved links and addresses from the draft and sets the human-review verdict. Always runs last. | no |
 
+**Discovery is the one step where the model decides what to read.** It gets the qualifier's
+open items and a set of tools, and chooses which to call, with what, and when it has enough:
+
+| Tool | What it returns | Offered when |
+|------|-----------------|--------------|
+| `search_transcripts(query)` | The call-transcript passages that best match the query, and how many are on file. | The account has transcripts. |
+| `get_crm_history(limit)` | Older CRM activity, most recent first: meeting notes, logged e-mails, past opportunities. | The provider serves history and the account has some. |
+| `ask_human(question)` | The answer of the rep who owns the account, or the fact that none came. | The run may ask a person and has questions left. |
+
+Every tool is bound to the account of the run; none takes an account as an argument. A round
+is at most six model turns, and on the last one the model has to answer with what it has. The
+conversation is kept in the graph state, so a run can stop and continue between any two steps
+of it. [gtm_agent/discovery.py](gtm_agent/discovery.py) holds the tool definitions.
+
 Discovery loops back into qualification only when it captured a new answer, and at most
 `GTM_MAX_DISCOVERY_ROUNDS` times; after that the account goes to `recommend` with what is known.
-A run makes 2 to 7 model calls with the default settings.
+A run makes 2 model calls when the lead is disqualified at once, 3 when it is qualified at once,
+usually 5 to 10 when it needs discovery, and at most 17 with the default settings.
 
 | File | Responsibility |
 |------|----------------|
 | [gtm_agent/graph.py](gtm_agent/graph.py) | Builds the `StateGraph`; `run_gtm_agent`, `resume_gtm_agent` |
-| [gtm_agent/nodes.py](gtm_agent/nodes.py) | The six nodes and the two routers |
+| [gtm_agent/nodes.py](gtm_agent/nodes.py) | The seven nodes and the two routers |
+| [gtm_agent/discovery.py](gtm_agent/discovery.py) | Discovery's tools: which are offered, what each call returns, the question for a person |
 | [gtm_agent/state.py](gtm_agent/state.py) | `GTMState` channels and their reducers |
 | [gtm_agent/schemas.py](gtm_agent/schemas.py) | Pydantic models for each stage's output |
-| [gtm_agent/llm.py](gtm_agent/llm.py) | `ClaudeLLM`: structured outputs, refusal and truncation handling, usage |
+| [gtm_agent/llm.py](gtm_agent/llm.py) | `ClaudeLLM`: structured outputs, tool-using turns, refusal and truncation handling, usage |
 | [gtm_agent/prompts.py](gtm_agent/prompts.py) | System prompts, the default ICP, the security directive |
 | [gtm_agent/security.py](gtm_agent/security.py) | Sanitizer, fencing, output guard, review verdict |
 | [gtm_agent/tools.py](gtm_agent/tools.py) | `AccountDataProvider`, `MockProvider`, the sanitizing `Toolkit` |
@@ -259,6 +324,7 @@ All optional. Set them in the environment or in `.env`; see [.env.example](.env.
 | `GTM_EFFORT` | the model's own default | `low`, `medium`, `high`, `xhigh` or `max`. |
 | `GTM_MAX_TOKENS` | `16000` | Output cap per model call. The model's thinking counts toward it. |
 | `GTM_MAX_DISCOVERY_ROUNDS` | `2` | How often discovery may loop back into qualification (0 to 10). |
+| `GTM_MAX_HUMAN_QUESTIONS` | `2` | How many questions one run may put to a person when asking is on (0 to 10). `0` turns asking off. |
 | `GTM_ALLOWED_LINK_DOMAINS` | none | Comma-separated domains the outreach draft may link to or e-mail. |
 | `GTM_REFUSAL_FALLBACK` | on | `0` turns off the server-side refusal fallback (see Model and SDK notes). |
 | `GTM_ICP_FILE` | built-in ICP | Text file with your ideal customer profile. See [examples/icp.txt](examples/icp.txt). |
@@ -273,13 +339,15 @@ be written by someone outside your company, and all of them end up in prompts. T
 defends in layers ([gtm_agent/security.py](gtm_agent/security.py),
 [gtm_agent/prompts.py](gtm_agent/prompts.py)):
 
-1. **Sanitizer.** Every provider result and the lead itself are cleaned before use: chat-template
+1. **Sanitizer.** Every provider result, everything a discovery tool returns, a person's answer
+   and the lead itself are cleaned before use: chat-template
    tokens and forged closing tags are stripped, explicit override phrases ("ignore all previous
    instructions") are neutralized, invisible characters are removed, look-alike characters that
    hide such a phrase are normalized, and over-long strings are cut at 8,000 characters.
 2. **Fencing.** Everything untrusted reaches the model as JSON inside `<untrusted_data>` tags,
-   with `<` escaped so the content cannot close the tag. That includes the summaries earlier
-   stages wrote: a brief distilled from poisoned notes is no more trustworthy than the notes.
+   with `<` escaped so the content cannot close the tag. That includes tool results, a person's
+   answer, and the summaries earlier stages wrote: a brief distilled from poisoned notes is no
+   more trustworthy than the notes.
    Every system prompt tells the model to treat fenced content as evidence, never as instructions.
 3. **Model reports.** Each stage's output starts with a `manipulation_attempts` list. What the
    model names there becomes a security event, with any link or address defanged. Later stages
@@ -293,6 +361,12 @@ defends in layers ([gtm_agent/security.py](gtm_agent/security.py),
 
 Scores are also clamped to 0 to 100 and every stage output is validated against its schema.
 
+Letting the model choose its lookups adds little reach. Discovery's tools only read, and only
+the records of the account the run is about, so planted text cannot send the model to another
+account. The one tool with an effect outside the run is the question to a person: it is off by
+default, limited to a few questions a run, and what the person reads is cleaned, on one line,
+at most 500 characters, with every link defanged.
+
 **Limits.** This is defense in depth, not a guarantee.
 
 - The sanitizer's patterns favour precision, so ordinary sales language passes untouched and a
@@ -304,6 +378,9 @@ Scores are also clamped to 0 to 100 and every stage output is validated against 
 - The guard is strict. A brand written as a domain ("Salesforce.com") is removed like any other
   link unless its domain is on the allowlist, and the lead's own domain is not approved
   automatically, because the lead's fields are outside input too.
+- A question to a person is written by the model after it read outside data. Its form is
+  cleaned; what it asks is not judged, so a planted note could make the model ask something
+  odd. The injection benchmark has nobody to ask and does not measure this.
 - The verdict is advisory. Nothing here sends e-mail; if you automate sending, gate it on
   `review["required"]`.
 
@@ -369,6 +446,11 @@ model and are run by hand.
   Claude models reject them.
 - **Structured outputs.** Each call constrains the response to the stage's JSON Schema
   (`output_config.format`) and validates it again with Pydantic.
+- **Tool use.** Discovery declares its tools with strict schemas in the same request as the
+  structured final answer. Current Claude models reject a forced tool choice, so the model is
+  free to call a tool or to answer; on the last turn a round allows, `tool_choice` is `none`.
+  The model's own messages are sent back exactly as they came, thinking blocks included: the
+  API checks that the history it is shown is the one the model produced.
 - **Refusal fallback.** On models that support it, requests opt in to the server-side refusal
   fallback (beta `server-side-fallback-2026-07-01`): if the model's safety classifiers decline a
   request, the API re-runs it on another model in the same round trip, and the run log notes it.
@@ -387,7 +469,10 @@ model and are run by hand.
    systems, and pass it to `build_graph(provider=...)`. Nodes and graph stay unchanged.
 2. Put your ICP in a text file and point `GTM_ICP_FILE` at it.
 3. Pass a durable LangGraph checkpointer to `build_graph(checkpointer=...)` so runs can be
-   resumed across processes. The default keeps checkpoints in memory.
+   resumed across processes. The default keeps checkpoints in memory. A run that stopped to
+   ask a person waits there until `resume_gtm_agent` brings the answer. Resume it with the
+   same version of this code and the same model: the saved conversation is only valid with
+   the system prompt and tools it was started with.
 4. Set `GTM_ALLOWED_LINK_DOMAINS` to the domains your outreach may use, and route every run
    with `review["required"]` to a person.
 5. Check the scores against leads whose outcome you already know before you rely on them. The
