@@ -33,7 +33,7 @@ from .state import GTMState
 from .tools import AccountDataProvider, CRMHistoryProvider, MockProvider
 from .tracing import setup_tracing
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "AccountDataProvider",
