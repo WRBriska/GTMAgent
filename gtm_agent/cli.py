@@ -132,6 +132,12 @@ def _ask_on_terminal(question: dict[str, Any]) -> str | None:
     An empty line, or no more input, means there is no answer. The prompt goes to standard
     error whatever ``--quiet`` says: it is a question, not progress.
     """
+    # A terminal echoes the Enter that ends the answer. Piped input does not, and input that
+    # ends without a newline never had one, so in both cases the prompt's line is finished here.
+    try:
+        echoed = sys.stdin.isatty()
+    except (AttributeError, OSError, ValueError):
+        echoed = False
     account = question.get("account") or "this account"
     print(
         f"\n  ? A question about {account}. The model wrote it after reading account data, "
@@ -144,8 +150,8 @@ def _ask_on_terminal(question: dict[str, Any]) -> str | None:
         line = sys.stdin.readline()
     except (OSError, ValueError):
         line = ""
-    if not line.endswith("\n"):
-        print(file=sys.stderr)  # input ended without a newline: finish the prompt's line
+    if not (echoed and line.endswith("\n")):
+        print(file=sys.stderr)
     return line.strip() or None
 
 

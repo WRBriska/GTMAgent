@@ -125,7 +125,6 @@ def test_a_flagged_run_still_exits_zero(llm: FakeLLM, capsys: pytest.CaptureFixt
     assert "  · [!] Sanitized suspicious content in buying_signals" in err
 
 
-# ── Configuration options ────────────────────────────────────────────────────────────────────
 # ── Asking the person at the terminal ────────────────────────────────────────────────────────
 QUESTION = "Has the budget been approved?"
 
@@ -173,6 +172,37 @@ def test_an_empty_line_or_the_end_of_input_is_no_answer(
     assert f'  · Discovery asked the rep "{QUESTION}" and got no answer.' in err
 
 
+class _Terminal(io.StringIO):
+    """Standard input as a terminal: the Enter that ends an answer is echoed by the terminal itself."""
+
+    def isatty(self) -> bool:
+        return True
+
+
+def test_progress_starts_on_its_own_line_after_an_answer(
+    llm: FakeLLM, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prompt, progress = "    Your answer (Enter for none): ", "  · Discovery asked the rep"
+
+    # Piped input echoes nothing, so the prompt's line is finished for it.
+    asking(llm)
+    monkeypatch.setattr("sys.stdin", io.StringIO("yes\n"))
+    assert cli.main(["--ask"]) == 0
+    assert prompt + "\n" + progress in capsys.readouterr().err
+
+    # At a terminal the person's Enter already did that.
+    asking(llm)
+    monkeypatch.setattr("sys.stdin", _Terminal("yes\n"))
+    assert cli.main(["--ask"]) == 0
+    assert prompt + progress in capsys.readouterr().err
+
+    # Unless the input ended before one came.
+    asking(llm)
+    monkeypatch.setattr("sys.stdin", _Terminal("yes"))
+    assert cli.main(["--ask"]) == 0
+    assert prompt + "\n" + progress in capsys.readouterr().err
+
+
 def test_a_question_cannot_draw_on_the_terminal_or_carry_a_live_link(
     llm: FakeLLM, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -195,6 +225,7 @@ def test_without_ask_nobody_is_asked(llm: FakeLLM, capsys: pytest.CaptureFixture
     assert "A question about" not in capsys.readouterr().err
 
 
+# ── Configuration options ────────────────────────────────────────────────────────────────────
 def test_model_option_overrides_the_environment(
     llm: FakeLLM, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
