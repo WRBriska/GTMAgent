@@ -68,7 +68,7 @@ def test_text_report_has_every_section(qualified: dict[str, Any]) -> None:
         "  Talking points:",
         "RUN LOG",
         "  · Researched Northwind Logistics: 4 buying-signal record(s) on file.",
-        "  Usage: 5 model call(s), 500 input + 100 output tokens",
+        "  Usage: 6 model call(s), 600 input + 120 output tokens",
     ):
         assert expected in text
     assert "HUMAN REVIEW" not in text
@@ -135,7 +135,7 @@ def test_markdown_report_has_every_section(qualified: dict[str, Any]) -> None:
         "~~~text\nHi Jordan,\nShall we find 30 minutes? [scheduling link]\n~~~",
         "### Talking points",
         "## Run log",
-        "Usage: 5 model call(s), 500 input + 100 output tokens",
+        "Usage: 6 model call(s), 600 input + 120 output tokens",
     ):
         assert expected in text
     assert "Human review required" not in text

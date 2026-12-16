@@ -154,10 +154,11 @@ def test_runs_sharing_a_graph_do_not_mix_state(make_graph) -> None:
         expected = verdict_for(lead["company"])["status"]
         assert r.state["qualification"]["status"] == expected
         assert r.state["log"][0].startswith(f"Researched {lead['company']}:")
-        # Usage is this run's own: 2 calls when disqualified, 4 with a discovery round, else 3.
+        # Usage is this run's own: 2 calls when disqualified, 3 when qualified, and 5 with a
+        # discovery round, which takes one turn to ask for lookups and one to report.
         assert (
             r.state["usage"]["llm_calls"]
-            == {"disqualified": 2, "needs_discovery": 4, "qualified": 3}[expected]
+            == {"disqualified": 2, "needs_discovery": 5, "qualified": 3}[expected]
         )
 
 

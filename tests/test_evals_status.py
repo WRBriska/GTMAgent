@@ -111,7 +111,7 @@ def test_the_row_carries_the_final_verdict_and_the_path_to_it() -> None:
     assert (row["status"], row["fit_score"], row["intent_score"]) == ("qualified", 88, 90)
     assert (row["discovery_rounds"], row["correct"]) == (1, True)
     assert row["rationale"] == "Budget approved by the CFO."
-    assert row["usage"]["llm_calls"] == 4
+    assert row["usage"]["llm_calls"] == 5  # research, qualify, two discovery turns, qualify
     assert row["seconds"] >= 0
 
 

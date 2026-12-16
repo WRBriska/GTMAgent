@@ -215,6 +215,12 @@ def _echo_content(response: Any) -> list[dict[str, Any]]:
     ]
 
 
+def tool_calls_in(message: Mapping[str, Any]) -> tuple[ToolCall, ...]:
+    """The tool calls in an assistant message, as returned in :attr:`LLMTurn.message`."""
+    content = message.get("content")
+    return _tool_calls(content) if isinstance(content, list) else ()
+
+
 def _tool_calls(content: Sequence[Mapping[str, Any]]) -> tuple[ToolCall, ...]:
     return tuple(
         ToolCall(

@@ -11,12 +11,15 @@ Flow::
         needs_discovery, budget spent     → recommend
 
     after discovery
+        the model asked for lookups       → discovery_tools → discovery   (its next turn)
         captured a new answer             → qualify      (re-evaluate with what was learned)
         nothing new                       → recommend
 
     recommend → guard → END
 
-``intake`` validates and sanitizes the lead and resets the run's channels. The
+``intake`` validates and sanitizes the lead and resets the run's channels. A discovery round
+is a conversation: ``discovery`` takes the model's turns and ``discovery_tools`` runs the
+lookups it asks for, at most :data:`gtm_agent.discovery.MAX_TURNS` turns a round. The
 discovery/qualify loop runs at most ``Settings.max_discovery_rounds`` times; after that the
 account goes to ``recommend`` with whatever is known. ``guard`` always runs last: it removes
 unapproved links and addresses from the draft and decides whether a person must review the
@@ -43,11 +46,12 @@ from .tools import AccountDataProvider, MockProvider, Toolkit
 
 logger = logging.getLogger(__name__)
 
-# intake, research, qualify, then (discovery, qualify) per round, recommend, guard: 25 steps at
-# the largest allowed number of discovery rounds. LangGraph's default limit is exactly 25.
-RECURSION_LIMIT = 50
+# intake, research and qualify, then per discovery round up to 6 model turns with 5 tool steps
+# between them and a qualify, then recommend and guard: 125 steps at the largest allowed number
+# of rounds. LangGraph's default limit is 25.
+RECURSION_LIMIT = 200
 
-NODE_NAMES = ("intake", "research", "qualify", "discovery", "recommend", "guard")
+NODE_NAMES = ("intake", "research", "qualify", "discovery", "discovery_tools", "recommend", "guard")
 
 UpdateCallback = Callable[[str, dict[str, Any]], None]
 """Called as ``on_update(node_name, update)`` each time a node finishes."""
@@ -85,6 +89,7 @@ def build_graph(
     builder.add_node("research", nodes.research)
     builder.add_node("qualify", nodes.qualify)
     builder.add_node("discovery", nodes.discovery)
+    builder.add_node("discovery_tools", nodes.discovery_tools)
     builder.add_node("recommend", nodes.recommend)
     builder.add_node("guard", nodes.guard)
 
@@ -99,8 +104,9 @@ def build_graph(
     builder.add_conditional_edges(
         "discovery",
         nodes.route_after_discovery,
-        {"qualify": "qualify", "recommend": "recommend"},
+        {"discovery_tools": "discovery_tools", "qualify": "qualify", "recommend": "recommend"},
     )
+    builder.add_edge("discovery_tools", "discovery")
     builder.add_edge("recommend", "guard")
     builder.add_edge("guard", END)
 

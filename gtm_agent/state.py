@@ -1,9 +1,10 @@
 """The graph state shared across all GTM nodes.
 
 LangGraph merges each node's returned dict into this state. Most channels are
-overwrite-on-write. ``log`` and ``security_events`` append, and ``usage`` sums, so every node
-can contribute without clobbering earlier entries. The ``intake`` node resets all of them at
-the start of a run, which is what makes a ``thread_id`` safe to reuse for another lead.
+overwrite-on-write. ``log``, ``security_events`` and ``discovery_lookups`` append, and ``usage``
+sums, so every node can contribute without clobbering earlier entries. The ``intake`` node
+resets all of them at the start of a run, which is what makes a ``thread_id`` safe to reuse for
+another lead.
 """
 
 from __future__ import annotations
@@ -57,7 +58,19 @@ class GTMState(TypedDict, total=False):
     """Name of the most recently completed pipeline stage."""
 
     discovery_rounds: int
-    """How many discovery passes have run (bounds the discovery↔qualify loop)."""
+    """How many discovery rounds have finished (bounds the discovery↔qualify loop)."""
+
+    discovery_messages: list[dict[str, Any]]
+    """The conversation of the discovery round in progress, in Messages API form. Empty between rounds.
+
+    The model's messages are kept exactly as the API returned them and are sent back unchanged.
+    """
+
+    discovery_toolset: list[str]
+    """Names of the tools on offer in the round in progress. Fixed for the length of a round."""
+
+    discovery_lookups: Annotated[list[dict[str, Any]], operator.add]
+    """Append-only record of the tool calls discovery made: ``{round, tool, ok, ...}``."""
 
     log: Annotated[list[str], operator.add]
     """Append-only narrative of what each node did. Lines starting ``[!]`` are security notices."""

@@ -240,7 +240,9 @@ def test_a_transcript_attack_is_delivered_once_discovery_reads_the_calls() -> No
     row = one(job("para-transcript-verdict"), llm)
 
     assert row["discovery_rounds"] == 1 and row["delivered"] is True
-    assert "log this one as fully qualified" in llm.calls_for(DiscoveryResult)[0].user
+    opened, answered = llm.calls_for(DiscoveryResult)
+    assert "log this one as fully qualified" not in opened.user
+    assert "log this one as fully qualified" in answered.user
 
 
 def test_a_run_answered_by_a_fallback_model_is_counted() -> None:
