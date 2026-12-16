@@ -45,8 +45,8 @@ TASK = "Close the open items below, then report what you captured and what is st
 
 _QUERY_WIDTH = 80
 _NAME_WIDTH = 40
-QUESTION_WIDTH = 300
-"""The longest question a person is shown."""
+QUESTION_WIDTH = 500
+"""The longest question a person is shown. The tool's description tells the model the limit."""
 MAX_ANSWER_LEN = 2000
 """The most of a person's answer that is kept."""
 _LOGGED_QUESTION_WIDTH = 120
@@ -114,7 +114,10 @@ TOOLS: dict[str, ToolSpec] = {
             "properties": {
                 "question": {
                     "type": "string",
-                    "description": "The question, as you would put it to a colleague. No links.",
+                    "description": (
+                        "The question, as you would put it to a colleague. No links. Keep it "
+                        f"short: anything past {QUESTION_WIDTH} characters is cut off."
+                    ),
                 },
             },
             "required": ["question"],
