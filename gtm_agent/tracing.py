@@ -31,9 +31,9 @@ from __future__ import annotations
 import functools
 import os
 import sys
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, Protocol
 
 from langgraph.errors import GraphBubbleUp
 from langgraph.types import Overwrite
@@ -42,6 +42,7 @@ from opentelemetry.trace import Span, Status, StatusCode
 
 from . import pricing
 from .errors import ConfigError
+from .state import GTMState
 
 TRACER_NAME = "gtm_agent"
 SERVICE_NAME = "gtm-agent"
@@ -104,11 +105,17 @@ def _clean(attributes: Mapping[str, Any] | None) -> Attributes:
 
 
 # ── Nodes ────────────────────────────────────────────────────────────────────────────────────
-def traced_node(name: str, node: Callable[[Any], dict[str, Any]]) -> Callable[[Any], dict[str, Any]]:
+class Node(Protocol):
+    """A graph node: it takes the state, by the name LangGraph passes it under, and returns an update."""
+
+    def __call__(self, state: GTMState) -> dict[str, Any]: ...
+
+
+def traced_node(name: str, node: Node) -> Node:
     """Wrap a graph node so that each execution of it is a ``gtm.node.<name>`` span."""
 
     @functools.wraps(node)
-    def run(state: Any) -> dict[str, Any]:
+    def run(state: GTMState) -> dict[str, Any]:
         with span(_NODE_SPAN + name, {"gtm.node": name}) as current:
             update = node(state)
             if current.is_recording():

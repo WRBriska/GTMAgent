@@ -338,7 +338,8 @@ def usage_rows(usage: Mapping[str, Any]) -> list[tuple[Any, ...]]:
     def prompt(counts: Mapping[str, Any]) -> float | None:
         if counts.get("input_tokens") is None:
             return None
-        return counts["input_tokens"] + sum(counts.get(key) or 0 for key, _ in cached)
+        whole: float = counts["input_tokens"] + sum(counts.get(key) or 0 for key, _ in cached)
+        return whole
 
     rows: list[tuple[Any, ...]] = [
         ("Model calls", total["llm_calls"], num(per_run["llm_calls"], 2)),

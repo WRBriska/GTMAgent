@@ -16,7 +16,7 @@ from __future__ import annotations
 import copy
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
@@ -55,13 +55,16 @@ class AccountDataProvider(Protocol):
 
     Implementations return plain JSON-like data and may raise; an exception fails the run at
     the node that asked, and the run can be resumed once the provider is healthy.
+
+    The return types are the read-only ones, so that a method annotated with the concrete
+    ``dict`` or ``list[dict[str, Any]]`` it returns satisfies the protocol under a type checker.
     """
 
     def enrich_account(self, identifier: str) -> Mapping[str, Any]:
         """Firmographics: company, domain, industry, headcount, revenue, tech stack."""
         ...
 
-    def search_buying_signals(self, identifier: str) -> list[str]:
+    def search_buying_signals(self, identifier: str) -> Sequence[str]:
         """Recent buying-intent or news signals, one string each."""
         ...
 
@@ -69,7 +72,7 @@ class AccountDataProvider(Protocol):
         """Current CRM state: stage, owner, last activity, notes."""
         ...
 
-    def get_call_transcripts(self, identifier: str) -> list[Mapping[str, Any]]:
+    def get_call_transcripts(self, identifier: str) -> Sequence[Mapping[str, Any]]:
         """Call transcript snippets, each a mapping such as ``{"date": ..., "snippet": ...}``."""
         ...
 
@@ -78,7 +81,7 @@ class AccountDataProvider(Protocol):
 class CRMHistoryProvider(Protocol):
     """An optional extra for a provider: the account's older CRM activity."""
 
-    def get_crm_history(self, identifier: str) -> list[Mapping[str, Any]]:
+    def get_crm_history(self, identifier: str) -> Sequence[Mapping[str, Any]]:
         """Past activity on the account, in any order: meeting notes, e-mails, closed opportunities.
 
         Each entry is a mapping such as ``{"date": ..., "type": ..., "summary": ...}``. An ISO

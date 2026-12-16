@@ -185,7 +185,7 @@ def _question(interrupts: Any) -> dict[str, Any] | None:
     return None
 
 
-def _reply(answer: Any) -> Command:
+def _reply(answer: Any) -> Command[Any]:
     """The graph input that resumes a run waiting for an answer. ``None`` means there is none."""
     return Command(resume={"answer": "" if answer is None else str(answer)})
 
@@ -348,7 +348,7 @@ def resume_gtm_agent(
         if answer is not None:
             raise GTMAgentError(f"The run on thread {thread_id!r} is not waiting for an answer.")
         if not snapshot.next:
-            return snapshot.values
+            return cast(GTMState, snapshot.values)
         return _drive(
             graph, None, config, on_update, on_question=on_question, thread_id=thread_id, resumed=True
         )

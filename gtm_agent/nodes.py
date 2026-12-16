@@ -357,12 +357,12 @@ class GTMNodes:
         if not messages:
             offered, opening = self._open_discovery(notes, state, missing, prior)
             if not offered:
-                result = {"captured": [], "open_questions": missing, "summary": _NOTHING_ON_FILE_SUMMARY}
+                nothing = {"captured": [], "open_questions": missing, "summary": _NOTHING_ON_FILE_SUMMARY}
                 headline = (
                     f"Discovery round {rounds}: nothing on file to look through; "
                     f"{len(missing)} item(s) still open."
                 )
-                return self._close_discovery(notes, rounds, prior, result, headline)
+                return self._close_discovery(notes, rounds, prior, nothing, headline)
             messages = [{"role": "user", "content": opening}]
 
         # On the last turn the round allows, the model has to answer with what it has.

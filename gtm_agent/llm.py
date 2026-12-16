@@ -470,17 +470,17 @@ class ClaudeLLM:
         output_config: dict[str, Any] = {"format": {"type": "json_schema", "schema": schema_json}}
         if settings.effort:
             output_config["effort"] = settings.effort
+        # Part of the request dict, like the rest of what is assembled here at run time: the
+        # SDK's parameter types describe literal dicts, which these are not.
+        request["output_config"] = output_config
         if shape == _WITH_FALLBACK:
             return self.client.beta.messages.create(
                 system=self._system(system),
-                output_config=output_config,
                 betas=[REFUSAL_FALLBACK_BETA],
                 fallbacks="default",
                 **request,
             )
-        return self.client.messages.create(
-            system=self._system(system), output_config=output_config, **request
-        )
+        return self.client.messages.create(system=self._system(system), **request)
 
     def _system(self, text: str) -> Any:
         """The system prompt as the request carries it: with a cache breakpoint at its end, or as plain text.

@@ -182,8 +182,9 @@ def rank_results(results: Iterable[BatchResult]) -> list[BatchResult]:
         score = _as_int(qualification.get("fit_score")) + _as_int(qualification.get("intent_score"))
         return (
             0,
-            _STATUS_ORDER.get(qualification.get("status"), len(_STATUS_ORDER)),
-            _PRIORITY_ORDER.get(recommendation.get("priority"), len(_PRIORITY_ORDER)),
+            # str(): a value that is no status or priority at all sorts last, like an unknown one.
+            _STATUS_ORDER.get(str(qualification.get("status")), len(_STATUS_ORDER)),
+            _PRIORITY_ORDER.get(str(recommendation.get("priority")), len(_PRIORITY_ORDER)),
             -score,
             result.index,
         )
