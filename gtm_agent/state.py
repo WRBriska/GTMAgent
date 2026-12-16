@@ -2,7 +2,8 @@
 
 LangGraph merges each node's returned dict into this state. Most channels are
 overwrite-on-write. ``log``, ``security_events``, ``discovery_lookups`` and ``questions_asked``
-append, and ``usage`` sums, so every node can contribute without clobbering earlier entries.
+append, and ``usage`` and ``usage_by_model`` sum, so every node can contribute without
+clobbering earlier entries.
 The ``intake`` node resets all of them at the start of a run, which is what makes a
 ``thread_id`` safe to reuse for another lead.
 """
@@ -12,6 +13,8 @@ from __future__ import annotations
 import operator
 from collections.abc import Mapping
 from typing import Annotated, Any, TypedDict
+
+from .pricing import merge_usage_by_model
 
 
 def merge_usage(current: Mapping[str, int] | None, update: Mapping[str, int] | None) -> dict[str, int]:
@@ -92,3 +95,11 @@ class GTMState(TypedDict, total=False):
 
     usage: Annotated[dict[str, int], merge_usage]
     """Model usage summed over the run: llm_calls, input_tokens, output_tokens, cache counters."""
+
+    usage_by_model: Annotated[dict[str, dict[str, Any]], merge_usage_by_model]
+    """The same usage split by the model that ran, with what it cost: ``{model: {llm_calls, ..., cost_usd}}``.
+
+    ``llm_calls`` counts attempts here, so a call that a fallback model answered counts once
+    for each of its two models. ``cost_usd`` is a list-price estimate
+    (:mod:`gtm_agent.pricing`) and is absent for a model with no price on file.
+    """

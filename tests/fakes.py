@@ -141,6 +141,9 @@ class FakeLLM:
     evidence in front of the "model". Each recorded call of a conversation turn also has the
     ``messages`` it was sent, the names of the ``tools`` declared and ``allow_tools``; its
     ``user`` is everything the pipeline had shown the model by then (:func:`shown_to_model`).
+
+    ``model`` is the id the answers claim to come from. The default has no list price, so a
+    test of costs names a real one.
     """
 
     def __init__(
@@ -149,12 +152,14 @@ class FakeLLM:
         *,
         fallback_used: bool = False,
         auto_tools: bool = True,
+        model: str = "fake-model",
     ) -> None:
         self.script = {
             schema: (list(answers) if isinstance(answers, list) else [answers])
             for schema, answers in (script or {}).items()
         }
         self.fallback_used = fallback_used
+        self.model = model
         self.auto_tools = auto_tools and not any(
             isinstance(answer, ToolTurn) for answers in self.script.values() for answer in answers
         )
@@ -188,7 +193,7 @@ class FakeLLM:
         return LLMResult(
             output=copy.deepcopy(answer),
             usage=dict(USAGE_PER_CALL),
-            model="fake-model",
+            model=self.model,
             fallback_used=self.fallback_used,
         )
 
@@ -224,7 +229,7 @@ class FakeLLM:
                 [f"toolu_{next(self._ids):04d}" for _ in answer.items] if isinstance(answer, ToolTurn) else []
             )
 
-        turn = {"usage": dict(USAGE_PER_CALL), "model": "fake-model", "fallback_used": self.fallback_used}
+        turn = {"usage": dict(USAGE_PER_CALL), "model": self.model, "fallback_used": self.fallback_used}
         if isinstance(answer, ToolTurn):
             requested = tuple(
                 ToolCall(id=call_id, name=name, input=dict(arguments))

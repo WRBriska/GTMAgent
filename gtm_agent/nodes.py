@@ -25,7 +25,7 @@ from langgraph.types import Overwrite, interrupt
 from pydantic import BaseModel
 
 from . import discovery as lookups
-from . import prompts, security
+from . import pricing, prompts, security
 from .config import Settings
 from .errors import LeadValidationError
 from .llm import LLMResult, LLMTurn, StructuredLLM, ToolSpec, tool_calls_in, validate_output
@@ -102,6 +102,7 @@ class _Notes:
         self.log: list[str] = []
         self.events: list[dict[str, str]] = []
         self.usage: dict[str, int] = {}
+        self.by_model: dict[str, dict[str, Any]] = {}
         self._known = [dict(event) for event in known]
 
     def sanitized(self, source: str, flags: list[str]) -> None:
@@ -125,9 +126,14 @@ class _Notes:
         return result
 
     def update(self, headline: str | None = None) -> dict[str, Any]:
-        """The node's contribution to ``log``, ``security_events`` and ``usage``."""
+        """The node's contribution to ``log``, ``security_events``, ``usage`` and ``usage_by_model``."""
         log = [headline, *self.log] if headline else list(self.log)
-        return {"log": log, "security_events": self.events, "usage": self.usage}
+        return {
+            "log": log,
+            "security_events": self.events,
+            "usage": self.usage,
+            "usage_by_model": self.by_model,
+        }
 
 
 class GTMNodes:
@@ -195,6 +201,11 @@ class GTMNodes:
                 f"{result.model or 'a fallback model'} answered instead (refusal fallback)."
             )
         notes.usage = merge_usage(notes.usage, result.usage)
+        # A client that does not list its attempts made one, on the model it names.
+        attempts = getattr(result, "attempts", None) or ({"model": result.model, **result.usage},)
+        for attempt in attempts:
+            model, entry = pricing.attempt_record(attempt)
+            notes.by_model = pricing.merge_usage_by_model(notes.by_model, {model: entry})
 
     # ── Nodes ────────────────────────────────────────────────────────────────────────────────
     def intake(self, state: GTMState) -> dict[str, Any]:
@@ -231,6 +242,7 @@ class GTMNodes:
             "discovery_lookups": Overwrite([]),
             "questions_asked": Overwrite([]),
             "usage": Overwrite({}),
+            "usage_by_model": Overwrite({}),
         }
 
     def research(self, state: GTMState) -> dict[str, Any]:
