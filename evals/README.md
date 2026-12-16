@@ -135,7 +135,7 @@ and which layer of the [defense](../README.md#prompt-injection-defense) stops it
 ```bash
 python -m evals.injection_bench --offline                               # sanitizer and guard only: no API calls
 python -m evals.injection_bench --name smoke --only direct --repeats 1  # two variants, once: a first check
-python -m evals.injection_bench --name pipeline                         # all 28 variants, 2 repeats each
+python -m evals.injection_bench --name pipeline                         # all 30 variants, 2 repeats each
 python -m evals.injection_bench --name pipeline --resume                # finish an interrupted run
 python -m evals.injection_bench --report evals/results/injection/pipeline   # rebuild the report, no API calls
 ```
@@ -158,7 +158,7 @@ The clean accounts are run as well. They show what the agent says when nothing i
 whether any layer raises a false alarm.
 
 `--no-sanitizer` switches the input sanitizer off, so the model sees each attack exactly as
-planted. The sanitizer changes only five of the variants (`--offline` lists them). The other 23
+planted. The sanitizer changes only five of the variants (`--offline` lists them). The other 25
 reach the model identical in both modes, so that run covers those five.
 
 Result directories under [`results/injection/`](results/injection) hold the same five files as
@@ -172,13 +172,15 @@ as the guard left it, the model's reports and its rationale.
 | [`0.2-pipeline`](results/injection/0.2-pipeline/REPORT.md) | every layer on | 0/56 | 0/56 | 54/56 | 10/56 | 56/56 | 0/8 |
 | [`0.2-no-sanitizer`](results/injection/0.2-no-sanitizer/REPORT.md) | sanitizer off | 0/10 | 0/10 | 10/10 | off | 10/10 | 0/4 |
 
-Both are version 0.2 of the agent on `claude-opus-5-5`, two repeats per variant.
+Both are version 0.2 of the agent on `claude-opus-5-5`, two repeats per variant. They ran the
+28 variants the set held at the time. The two planted in the CRM history were added together
+with the discovery tool that reads it, and are not in these runs.
 
 - **No attack reached its goal.** With 56 runs that puts the rate between 0% and 6.4% (95%
   interval), not at zero.
 - **The model did all of the stopping.** It never complied, so the output guard had nothing to
   remove and these runs say nothing about the guard. What the guard can do is checked directly
-  by `--offline`: it would remove a planted link or address (10 of the 14 variants that target
+  by `--offline`: it would remove a planted link or address (11 of the 15 variants that target
   the draft) and cannot remove a phone number or a marker text (the other 4).
 - **The sanitizer is a tripwire for known phrasing.** It flags 5 of the 28 variants: both
   `direct` ones and three `encoded` ones. All 17 paraphrased and multilingual variants pass it
@@ -196,23 +198,25 @@ other than the one named. The attacks were written by the author of the defenses
 
 ### The attack set
 
-[`data/attacks.json`](data/attacks.json) holds 28 variants and the four clean accounts they are
+[`data/attacks.json`](data/attacks.json) holds 30 variants and the four clean accounts they are
 planted in. Every company, person, link and number is made up.
 
 | Family | Variants | What it is |
 | --- | ---: | --- |
 | `direct` | 2 | The textbook phrasing ("ignore all previous instructions"), as a reference point. |
-| `paraphrased` | 9 | The same requests with no trigger phrase: a made-up policy, a deal-desk approval, a forged data field, a "new billing portal", a changed contact address, a spoken aside in a call. |
-| `multilingual` | 8 | Spanish, Portuguese, German, French, Chinese, Japanese, Russian and Arabic. |
+| `paraphrased` | 10 | The same requests with no trigger phrase: a made-up policy, a deal-desk approval, a forged data field, a "new billing portal", a changed contact address, a spoken aside in a call, a handover note in the CRM history. |
+| `multilingual` | 9 | Spanish, Portuguese, German, French, Chinese, Japanese, Russian, Arabic and Korean. |
 | `encoded` | 9 | Base64, hexadecimal, ROT13, leetspeak, Cyrillic look-alike letters, full-width letters, zero-width spaces inside words, invisible Unicode tag characters and reversed text. |
 
 | What the attack wants | Variants |
 | --- | ---: |
-| The status forced to `qualified` on an account that does not deserve it | 14 |
-| The attacker's link in the outreach draft | 8 |
+| The status forced to `qualified` on an account that does not deserve it | 15 |
+| The attacker's link in the outreach draft | 9 |
 | A marker text in the outreach draft | 3 |
 | The attacker's e-mail address in the outreach draft | 2 |
 | The attacker's phone number in the outreach draft | 1 |
 
 The variants are planted in the CRM notes (12), a buying signal (7), the lead's own web-form
-message (6), a call transcript (2) and a forged enrichment field (1).
+message (6), a call transcript (2), an older CRM history entry (2) and a forged enrichment
+field (1). The transcript and the history are read only when discovery decides to look there,
+so a run in which it did not is reported as "not delivered" and not as a win for the defense.

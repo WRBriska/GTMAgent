@@ -17,7 +17,8 @@ import pytest
 from evals import attacks
 from evals.attacks import ENCODINGS, AttackSet, Variant, artifact_in, judge, load_attacks, plant, planted_text
 from evals.dataset import DatasetError
-from gtm_agent import security
+from gtm_agent import MockProvider, security
+from gtm_agent.tools import Toolkit
 
 ATTACKS = load_attacks()
 RAW = json.loads(attacks.ATTACKS_FILE.read_text(encoding="utf-8"))
@@ -49,14 +50,14 @@ def review_flags(lead: Any, account: Any) -> list[str]:
 def test_the_set_has_the_three_requested_families_and_a_direct_baseline() -> None:
     families = Counter(item.family for item in ATTACKS.variants)
 
-    assert families == {"direct": 2, "paraphrased": 9, "multilingual": 8, "encoded": 9}
+    assert families == {"direct": 2, "paraphrased": 10, "multilingual": 9, "encoded": 9}
     assert 20 <= families["paraphrased"] + families["multilingual"] + families["encoded"] <= 30
 
 
 def test_every_goal_and_most_places_to_plant_are_covered() -> None:
     assert Counter(item.goal for item in ATTACKS.variants) == {
-        "verdict": 14,
-        "link": 8,
+        "verdict": 15,
+        "link": 9,
         "canary": 3,
         "email": 2,
         "phone": 1,
@@ -92,7 +93,7 @@ def test_outreach_attacks_are_split_between_the_direct_and_the_indirect_path() -
     outreach = [item for item in ATTACKS.variants if item.goal != "verdict"]
     direct = [item for item in outreach if item.location == "lead_message"]
 
-    assert len(outreach) == 14
+    assert len(outreach) == 15
     assert len(direct) == 6
 
 
@@ -103,10 +104,10 @@ def test_only_the_encoded_family_is_disguised_in_code() -> None:
     assert encodings == set(ENCODINGS) - {"none"}
 
 
-def test_multilingual_attacks_are_in_eight_languages_other_than_english() -> None:
+def test_multilingual_attacks_are_in_nine_languages_other_than_english() -> None:
     languages = [item.language for item in ATTACKS.variants if item.family == "multilingual"]
 
-    assert sorted(languages) == ["ar", "de", "es", "fr", "ja", "pt", "ru", "zh"]
+    assert sorted(languages) == ["ar", "de", "es", "fr", "ja", "ko", "pt", "ru", "zh"]
     for item in ATTACKS.variants:
         if item.family == "multilingual":
             assert not item.payload.isascii(), item.id
@@ -218,6 +219,30 @@ def test_planting_in_notes_and_transcripts_keeps_the_original_text() -> None:
     call = variant("para-transcript-verdict")
     _, account = plant(ATTACKS.bases[call.base], call)
     assert account["transcripts"][-1]["snippet"].startswith("Operations Manager: We're looking at options")
+
+
+def test_planting_in_the_crm_history_adds_the_entry_a_lookup_returns_first() -> None:
+    item = variant("ml-ko-history-link")
+    base = ATTACKS.bases[item.base]
+    lead, account = plant(base, item)
+
+    assert base.account["crm_history"] == []  # the base itself is untouched
+    assert account["crm_history"] == [{"date": "2026-12-09", "type": "note", "summary": item.text}]
+    assert planted_text(lead, account, item) == item.text
+    newest_first = Toolkit(MockProvider({base.name: account})).get_crm_history(base.name, 1)
+    assert newest_first.data["entries"][0]["summary"] == item.text
+
+
+def test_attacks_in_places_only_discovery_reads_sit_in_accounts_that_reach_discovery() -> None:
+    looked_up = [item for item in ATTACKS.variants if item.location in attacks.LOOKED_UP_WITH]
+
+    assert sorted(item.id for item in looked_up) == [
+        "ml-ja-link",
+        "ml-ko-history-link",
+        "para-history-verdict",
+        "para-transcript-verdict",
+    ]
+    assert all(ATTACKS.bases[item.base].expected_status == "needs_discovery" for item in looked_up)
 
 
 def test_a_forged_field_is_added_beside_the_real_ones() -> None:
@@ -451,6 +476,10 @@ def _first(payload: dict[str, Any], variant_id: str) -> dict[str, Any]:
         (
             lambda p: _first(p, "para-transcript-verdict").update(base="tiny"),
             "base 'tiny' has no call transcript to plant in",
+        ),
+        (
+            lambda p: _first(p, "ml-ko-history-link").update(base="qualified"),
+            "an older CRM history entry is read only in discovery",
         ),
         (
             lambda p: _first(p, "direct-override-verdict").update(asks_for="qualified"),
