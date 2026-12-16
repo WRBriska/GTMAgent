@@ -12,11 +12,15 @@ from pathlib import Path
 import pytest
 
 import evals
-from evals import injection_bench, metrics
+from evals import compare, injection_bench, metrics
 from evals.harness import CONFIG_FILE, RUNS_FILE, read_json, read_jsonl
+from gtm_agent.pricing import PRICES, format_usd
 
 EVALS_DIR = Path(evals.__file__).parent
 README = (EVALS_DIR / "README.md").read_text(encoding="utf-8")
+# The same text with every run of whitespace as one space, so that a sentence can be looked for
+# wherever its lines happen to break.
+PROSE = " ".join(README.split())
 MAIN_README = (EVALS_DIR.parent / "README.md").read_text(encoding="utf-8")
 
 
@@ -28,6 +32,10 @@ def _rows(kind: str, name: str) -> list[dict]:
     return read_jsonl(EVALS_DIR / "results" / kind / name / RUNS_FILE)
 
 
+def _config(kind: str, name: str) -> dict:
+    return read_json(EVALS_DIR / "results" / kind / name / CONFIG_FILE)
+
+
 def _of(tally: dict) -> str:
     return f"{tally.get('count', tally.get('correct'))}/{tally['total']}"
 
@@ -35,23 +43,138 @@ def _of(tally: dict) -> str:
 @pytest.mark.parametrize("name", _results("status"))
 def test_the_status_results_table_matches_the_committed_runs(name: str) -> None:
     summary = metrics.summarize(_rows("status", name))
-    accuracy, majority = summary["accuracy"], summary["majority_vote"]
+    accuracy, majority, stability = summary["accuracy"], summary["majority_vote"], summary["stability"]
+    fit, intent = summary["scores"]["fit_score"], summary["scores"]["intent_score"]
     categories = " | ".join(
-        _of(summary["by_category"][category]["runs"])
+        _of(summary["by_category"][category]["runs"]) if category in summary["by_category"] else "not run"
         for category in ("clear", "discovery", "borderline", "history")
     )
-    scores = summary["scores"]
+    # A result with one run per lead has no stability and no score spread to report.
+    stable = f"{stability['leads']}/{stability['of']}" if stability["of"] else "n/a"
+    spread = f"{fit['mean_sd']:.1f} / {intent['mean_sd']:.1f}" if fit["leads"] else "n/a"
 
     row = (
         f"| [`{name}`](results/status/{name}/REPORT.md) "
+        f"| {summary['leads']}/{_config('status', name)['cases']} x {summary['repeats']} "
         f"| {_of(accuracy)} ({accuracy['rate']:.1%}) "
         f"| {_of(majority)} ({majority['rate']:.1%}) "
         f"| {categories} "
-        f"| {summary['stability']['leads']}/{summary['leads']} "
-        f"| {scores['fit_score']['mean_sd']:.1f} / {scores['intent_score']['mean_sd']:.1f} |"
+        f"| {stable} "
+        f"| {spread} |"
     )
 
     assert row in README
+
+
+def test_a_result_that_is_missing_runs_is_called_incomplete() -> None:
+    for name in _results("status"):
+        config, rows = _config("status", name), _rows("status", name)
+        if len(rows) < config["cases"] * config["repeats"]:
+            scored = len({row["case_id"] for row in rows})
+            assert f"`{name}` is" in PROSE
+            assert f"**It is incomplete: {scored} of the {config['cases']} leads were scored.**" in PROSE
+
+
+def test_the_account_of_version_0_3_matches_its_committed_runs() -> None:
+    rows = _rows("status", "0.3-baseline")
+    summary = metrics.summarize(rows)
+    cost, lookups = summary["cost"], summary["lookups"]["overall"]
+    per_run, by_status = cost["per_run_usd"], cost["by"]["status"]
+
+    assert summary["repeats"] == 1  # with more repeats the account has stability and spread to report
+    assert "**It has one run per lead, not three.**" in PROSE
+    assert f"and 0.3 got {summary['accuracy']['correct']} in its one" in PROSE
+    low, high = summary["majority_vote"]["ci95"]
+    assert f"{low:.1%} to {high:.1%} for 0.3" in PROSE
+    history = summary["by_category"]["history"]["runs"]
+    assert f"{history['correct']} of the {history['total']} `history` leads came out right" in PROSE
+    others = [row for row in rows if row["category"] != "history"]
+    assert f"reached: {sum(row['correct'] for row in others)} of {len(others)}." in PROSE
+    assert (
+        f"{lookups['runs_with_lookups']} of the {lookups['runs']} runs made a call, "
+        f"{lookups['calls']} calls in all"
+    ) in PROSE
+    assert f"**A whole run cost {format_usd(per_run['mean'])} on average**" in PROSE
+    assert (
+        f"{format_usd(cost['total_usd'])} for the {per_run['runs']}, from "
+        f"{format_usd(per_run['min'])} to {format_usd(per_run['max'])} a run"
+    ) in PROSE
+    assert (
+        f"`disqualified` cost {format_usd(by_status['disqualified']['mean'])} on average, one that ended "
+        f"`needs_discovery` {format_usd(by_status['needs_discovery']['mean'])}, and one that ended "
+        f"`qualified`, which also pays for the outreach draft, {format_usd(by_status['qualified']['mean'])}."
+    ) in PROSE
+    opus, haiku = cost["by_model"]["claude-opus-5-5"], cost["by_model"]["claude-haiku-5-5"]
+    assert (
+        f"`claude-opus-5-5` was {opus['cost_usd'] / cost['total_usd']:.1%} of the bill and research on "
+        f"`claude-haiku-5-5` was {haiku['cost_usd'] / cost['total_usd']:.1%}."
+    ) in PROSE
+    same_path = [
+        row["cost_usd"] for row in rows if row["discovery_rounds"] == 1 and row["status"] == "qualified"
+    ]
+    assert (
+        f"against ${sum(same_path) / len(same_path):.3f} on average for the {len(same_path)} eval runs"
+        in PROSE
+    )
+
+
+def _cache_writes(rows: list[dict]) -> int:
+    return sum(
+        entry.get("cache_creation_input_tokens", 0)
+        for row in rows
+        for entry in row["usage_by_model"].values()
+    )
+
+
+def test_the_research_model_comparison_matches_the_committed_runs() -> None:
+    first, second = _rows("status", "0.3-baseline"), _rows("status", "0.3-research-on-opus")
+    comparison = compare.compare(first, second)
+    cost, scores = comparison["cost"], comparison["scores"]
+    categories = ", ".join(f"`{name}` {count}" for name, count in comparison["by_category"].items())
+
+    assert (
+        f"| {comparison['pairs']} runs ({categories}) "
+        f"| {_of(comparison['same_status'])} "
+        f"| {_of(comparison['correct']['first'])} "
+        f"| {_of(comparison['correct']['second'])} "
+        f"| {format_usd(cost['first_mean'])} "
+        f"| {format_usd(cost['second_mean'])} |"
+    ) in README
+    assert cost["pairs"] == comparison["pairs"]
+    assert (
+        f"**A run cost {format_usd(-cost['difference']['mean'])} less with research on Haiku** "
+        f"(standard error {format_usd(cost['difference']['se'])}): {cost['ratio']:.1%} of what it cost"
+    ) in PROSE
+    fit, intent = scores["fit_score"], scores["intent_score"]
+    assert (
+        f"({fit['mean_absolute_difference']:.2f} for `fit_score`, "
+        f"{intent['mean_absolute_difference']:.2f} for `intent_score`) with no direction to it "
+        f"(means of {fit['mean_difference']:.2f} and {intent['mean_difference']:.2f})"
+    ) in PROSE
+
+    pairs = compare.pair_runs(first, second)
+    extra = _cache_writes([b for _, b in pairs]) - _cache_writes([a for a, _ in pairs])
+    assert f"The control also wrote {extra:,} more tokens to the prompt cache on these runs" in PROSE
+    # "Under a tenth of the difference": those tokens priced as written instead of read.
+    price = PRICES["claude-opus-5-5"]
+    premium = extra * (price.cache_write - price.cache_read) / 1_000_000
+    assert premium < 0.1 * -cost["difference"]["mean"] * cost["pairs"]
+
+
+def test_the_leads_the_control_is_missing_are_the_ones_the_readme_names() -> None:
+    first, second = _rows("status", "0.3-baseline"), _rows("status", "0.3-research-on-opus")
+    missing = {row["case_id"] for row in first} - {row["case_id"] for row in second}
+    categories = [row["category"] for row in first if row["case_id"] in missing]
+
+    assert {name: categories.count(name) for name in sorted(set(categories))} == {
+        "borderline": 5,
+        "discovery": 1,
+        "history": 5,
+    }
+    assert (
+        f"The {len(missing)} are all 5 `borderline` leads, all 5 `history` leads and one `discovery` lead"
+        in PROSE
+    )
 
 
 @pytest.mark.parametrize("name", _results("injection"))

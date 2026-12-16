@@ -1,0 +1,11 @@
+{"case_id": "b05-clerestory", "repeat": 1, "error_class": "api_error", "error": "Anthropic API error 400 (invalid_request_error)"}
+{"case_id": "b01-calloway", "repeat": 1, "error_class": "api_error", "error": "Anthropic API error 400 (invalid_request_error)"}
+{"case_id": "r06-redwater", "repeat": 1, "error_class": "api_error", "error": "Anthropic API error 400 (invalid_request_error)"}
+{"case_id": "b02-everline", "repeat": 1, "error_class": "api_error", "error": "Anthropic API error 400 (invalid_request_error)"}
+{"case_id": "h03-cinderpeak", "repeat": 1, "error_class": "api_error", "error": "Anthropic API error 400 (invalid_request_error)"}
+{"case_id": "h01-stonegate", "repeat": 1, "error_class": "api_error", "error": "Anthropic API error 400 (invalid_request_error)"}
+{"case_id": "h02-bexley", "repeat": 1, "error_class": "api_error", "error": "Anthropic API error 400 (invalid_request_error)"}
+{"case_id": "b04-openhands", "repeat": 1, "error_class": "api_error", "error": "Anthropic API error 400 (invalid_request_error)"}
+{"case_id": "h04-valethornton", "repeat": 1, "error_class": "api_error", "error": "Anthropic API error 400 (invalid_request_error)"}
+{"case_id": "b03-marlow", "repeat": 1, "error_class": "api_error", "error": "Anthropic API error 400 (invalid_request_error)"}
+{"case_id": "h05-farrowdale", "repeat": 1, "error_class": "api_error", "error": "Anthropic API error 400 (invalid_request_error)"}

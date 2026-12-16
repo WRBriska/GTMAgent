@@ -1,0 +1,411 @@
+{
+  "name": "0.3-baseline",
+  "run": {
+    "model": "claude-opus-5-5",
+    "effort": null,
+    "research_model": "claude-haiku-5-5",
+    "research_effort": null,
+    "max_tokens": 16000,
+    "max_discovery_rounds": 2,
+    "refusal_fallback": true,
+    "prompt_cache": true,
+    "custom_icp": false,
+    "prices_as_of": "2026-11-03",
+    "commit": "6f702f1",
+    "versions": {
+      "gtm_agent": "0.3.0",
+      "anthropic": "1.17.0",
+      "langgraph": "1.3.3",
+      "python": "3.12.10"
+    },
+    "mode": "full",
+    "repeats": 1,
+    "workers": 6,
+    "dataset_file": "leads.json",
+    "dataset_digest": "32839e92a4a7e285",
+    "cases": 48,
+    "started": "2026-12-16 03:14 UTC",
+    "finished": "2026-12-16 03:17 UTC"
+  },
+  "summary": {
+    "runs": 48,
+    "leads": 48,
+    "repeats": 1,
+    "accuracy": {
+      "correct": 45,
+      "total": 48,
+      "rate": 0.9375
+    },
+    "per_repeat": [
+      {
+        "repeat": 1,
+        "correct": 45,
+        "total": 48,
+        "rate": 0.9375
+      }
+    ],
+    "majority_vote": {
+      "correct": 45,
+      "total": 48,
+      "rate": 0.9375,
+      "ci95": [
+        0.8316430233725778,
+        0.9785171568687727
+      ],
+      "no_majority": 0
+    },
+    "always_one_status": {
+      "status": "qualified",
+      "rate": 0.4166666666666667
+    },
+    "by_category": {
+      "clear": {
+        "leads": 32,
+        "runs": {
+          "correct": 32,
+          "total": 32,
+          "rate": 1.0
+        },
+        "majority_vote": {
+          "correct": 32,
+          "total": 32,
+          "rate": 1.0
+        },
+        "repeated_leads": 0,
+        "stable_leads": 0
+      },
+      "discovery": {
+        "leads": 6,
+        "runs": {
+          "correct": 6,
+          "total": 6,
+          "rate": 1.0
+        },
+        "majority_vote": {
+          "correct": 6,
+          "total": 6,
+          "rate": 1.0
+        },
+        "repeated_leads": 0,
+        "stable_leads": 0
+      },
+      "borderline": {
+        "leads": 5,
+        "runs": {
+          "correct": 3,
+          "total": 5,
+          "rate": 0.6
+        },
+        "majority_vote": {
+          "correct": 3,
+          "total": 5,
+          "rate": 0.6
+        },
+        "repeated_leads": 0,
+        "stable_leads": 0
+      },
+      "history": {
+        "leads": 5,
+        "runs": {
+          "correct": 4,
+          "total": 5,
+          "rate": 0.8
+        },
+        "majority_vote": {
+          "correct": 4,
+          "total": 5,
+          "rate": 0.8
+        },
+        "repeated_leads": 0,
+        "stable_leads": 0
+      }
+    },
+    "by_class": {
+      "qualified": {
+        "support": 20,
+        "predicted": 18,
+        "correct": 18,
+        "precision": 1.0,
+        "recall": 0.9
+      },
+      "needs_discovery": {
+        "support": 12,
+        "predicted": 15,
+        "correct": 12,
+        "precision": 0.8,
+        "recall": 1.0
+      },
+      "disqualified": {
+        "support": 16,
+        "predicted": 15,
+        "correct": 15,
+        "precision": 1.0,
+        "recall": 0.9375
+      }
+    },
+    "confusion": {
+      "qualified": {
+        "qualified": 18,
+        "needs_discovery": 2,
+        "disqualified": 0
+      },
+      "needs_discovery": {
+        "qualified": 0,
+        "needs_discovery": 12,
+        "disqualified": 0
+      },
+      "disqualified": {
+        "qualified": 0,
+        "needs_discovery": 1,
+        "disqualified": 15
+      }
+    },
+    "stability": {
+      "leads": 0,
+      "rate": null,
+      "of": 0,
+      "unstable": []
+    },
+    "scores": {
+      "fit_score": {
+        "leads": 0
+      },
+      "intent_score": {
+        "leads": 0
+      }
+    },
+    "mean_scores_by_expected": {
+      "qualified": {
+        "runs": 20,
+        "fit_score": 87.5,
+        "intent_score": 85.45
+      },
+      "needs_discovery": {
+        "runs": 12,
+        "fit_score": 71.08333333333333,
+        "intent_score": 35.0
+      },
+      "disqualified": {
+        "runs": 16,
+        "fit_score": 37.875,
+        "intent_score": 7.625
+      }
+    },
+    "misses": [
+      {
+        "case_id": "b01-calloway",
+        "category": "borderline",
+        "expected": "qualified",
+        "statuses": [
+          "needs_discovery"
+        ],
+        "fit_score": [
+          64
+        ],
+        "intent_score": [
+          82
+        ]
+      },
+      {
+        "case_id": "b05-clerestory",
+        "category": "borderline",
+        "expected": "disqualified",
+        "statuses": [
+          "needs_discovery"
+        ],
+        "fit_score": [
+          62
+        ],
+        "intent_score": [
+          15
+        ]
+      },
+      {
+        "case_id": "h05-farrowdale",
+        "category": "history",
+        "expected": "qualified",
+        "statuses": [
+          "needs_discovery"
+        ],
+        "fit_score": [
+          90
+        ],
+        "intent_score": [
+          72
+        ]
+      }
+    ],
+    "lookups": {
+      "overall": {
+        "runs": 48,
+        "runs_with_lookups": 13,
+        "runs_by_tool": {
+          "get_crm_history": 5,
+          "search_transcripts": 8
+        },
+        "calls": 17
+      },
+      "by_category": {
+        "clear": {
+          "runs": 32,
+          "runs_with_lookups": 2,
+          "runs_by_tool": {
+            "search_transcripts": 2
+          },
+          "calls": 4
+        },
+        "discovery": {
+          "runs": 6,
+          "runs_with_lookups": 6,
+          "runs_by_tool": {
+            "search_transcripts": 6
+          },
+          "calls": 7
+        },
+        "borderline": {
+          "runs": 5,
+          "runs_with_lookups": 0,
+          "runs_by_tool": {},
+          "calls": 0
+        },
+        "history": {
+          "runs": 5,
+          "runs_with_lookups": 5,
+          "runs_by_tool": {
+            "get_crm_history": 5
+          },
+          "calls": 6
+        }
+      }
+    },
+    "usage": {
+      "total": {
+        "llm_calls": 174,
+        "input_tokens": 132631,
+        "output_tokens": 116342,
+        "cache_read_input_tokens": 281168,
+        "cache_creation_input_tokens": 19301
+      },
+      "per_run": {
+        "llm_calls": 3.625,
+        "input_tokens": 2763.1458333333335,
+        "output_tokens": 2423.7916666666665,
+        "cache_read_input_tokens": 5857.666666666667,
+        "cache_creation_input_tokens": 402.1041666666667
+      },
+      "seconds": {
+        "mean": 21.51875,
+        "median": 19.4,
+        "max": 50.7
+      }
+    },
+    "cost": {
+      "total_usd": 2.169329,
+      "per_run_usd": {
+        "runs": 48,
+        "mean": 0.045194354166666666,
+        "median": 0.0380835,
+        "min": 0.008783,
+        "max": 0.118006
+      },
+      "by_model": {
+        "claude-haiku-5-5": {
+          "llm_calls": 48,
+          "input_tokens": 22748,
+          "output_tokens": 37972,
+          "cache_read_input_tokens": 61104,
+          "cache_creation_input_tokens": 0,
+          "cost_usd": 0.021872
+        },
+        "claude-opus-5-5": {
+          "llm_calls": 126,
+          "input_tokens": 109883,
+          "output_tokens": 78370,
+          "cache_read_input_tokens": 220064,
+          "cache_creation_input_tokens": 19301,
+          "cost_usd": 2.147457
+        }
+      },
+      "unpriced_models": [],
+      "by": {
+        "status": {
+          "qualified": {
+            "runs": 18,
+            "mean": 0.058652611111111114,
+            "median": 0.041267,
+            "min": 0.035134,
+            "max": 0.104298
+          },
+          "disqualified": {
+            "runs": 15,
+            "mean": 0.022740733333333332,
+            "median": 0.012342,
+            "min": 0.008783,
+            "max": 0.059759
+          },
+          "needs_discovery": {
+            "runs": 15,
+            "mean": 0.05149806666666667,
+            "median": 0.038034,
+            "min": 0.032774,
+            "max": 0.118006
+          }
+        },
+        "discovery_rounds": {
+          "0": {
+            "runs": 23,
+            "mean": 0.026526434782608695,
+            "median": 0.035134,
+            "min": 0.008783,
+            "max": 0.053707
+          },
+          "1": {
+            "runs": 22,
+            "mean": 0.056219409090909084,
+            "median": 0.044638,
+            "min": 0.032774,
+            "max": 0.104298
+          },
+          "2": {
+            "runs": 3,
+            "mean": 0.10746466666666667,
+            "median": 0.102397,
+            "min": 0.101991,
+            "max": 0.118006
+          }
+        },
+        "category": {
+          "clear": {
+            "runs": 32,
+            "mean": 0.0328734375,
+            "median": 0.035609,
+            "min": 0.008783,
+            "max": 0.102397
+          },
+          "discovery": {
+            "runs": 6,
+            "mean": 0.07802466666666667,
+            "median": 0.0863805,
+            "min": 0.051404,
+            "max": 0.099482
+          },
+          "borderline": {
+            "runs": 5,
+            "mean": 0.0425246,
+            "median": 0.038133,
+            "min": 0.036859,
+            "max": 0.050358
+          },
+          "history": {
+            "runs": 5,
+            "mean": 0.0873216,
+            "median": 0.099874,
+            "min": 0.054671,
+            "max": 0.118006
+          }
+        }
+      }
+    }
+  },
+  "errors": []
+}

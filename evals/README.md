@@ -61,13 +61,20 @@ score 100%, and one that always says `qualified` has to score the share of the l
 
 ### Results
 
-| Result | Runs with the expected status | Majority status right | `clear` | `discovery` | `borderline` | `history` | Same status every repeat | Score SD, fit / intent |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| [`0.2-baseline`](results/status/0.2-baseline/REPORT.md) | 124/144 (86.1%) | 41/48 (85.4%) | 96/96 | 18/18 | 10/15 | 0/15 | 47/48 | 1.3 / 1.4 |
+| Result | Leads scored x repeats | Runs with the expected status | Majority status right | `clear` | `discovery` | `borderline` | `history` | Same status every repeat | Score SD, fit / intent |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [`0.2-baseline`](results/status/0.2-baseline/REPORT.md) | 48/48 x 3 | 124/144 (86.1%) | 41/48 (85.4%) | 96/96 | 18/18 | 10/15 | 0/15 | 47/48 | 1.3 / 1.4 |
+| [`0.3-baseline`](results/status/0.3-baseline/REPORT.md) | 48/48 x 1 | 45/48 (93.8%) | 45/48 (93.8%) | 32/32 | 6/6 | 3/5 | 4/5 | n/a | n/a |
+| [`0.3-research-on-opus`](results/status/0.3-research-on-opus/REPORT.md) | 37/48 x 1 | 37/37 (100.0%) | 37/37 (100.0%) | 32/32 | 5/5 | not run | not run | n/a | n/a |
 
-`0.2-baseline` is version 0.2 of the agent on `claude-opus-5-5`, three repeats per lead. The
-category columns count runs; the score column is the mean standard deviation across a lead's
-repeats, on the 0 to 100 scale.
+The category columns count runs; the score column is the mean standard deviation across a lead's
+repeats, on the 0 to 100 scale. `n/a` marks what a result with one run per lead cannot measure,
+and with one run per lead the majority status is that run's status.
+
+#### Version 0.2
+
+`0.2-baseline` is version 0.2 of the agent on `claude-opus-5-5`, three repeats per lead, each run
+stopped before the outreach draft.
 
 - **All 20 wrong runs are in two categories.** The agent got none of the `history` leads right,
   because version 0.2 never reads CRM history: the facts that decide those leads are not in
@@ -81,6 +88,83 @@ repeats, on the 0 to 100 scale.
 - **Repeats agree.** 47 of 48 leads got the same status three times. Scores move by a point or
   two between repeats, so a gap of a few points between two leads means nothing.
 - **The labels are one person's.** The 95% interval on the majority figure is 72.8% to 92.8%.
+
+#### Version 0.3
+
+`0.3-baseline` is version 0.3 with its default models: `claude-opus-5-5` for the verdict, the
+discovery step and the outreach draft, and `claude-haiku-5-5` for research. Each run is the whole
+pipeline, draft included. **It has one run per lead, not three.** It says how often the status
+was right and what a run cost. It says nothing about stability or score variance in version 0.3:
+the only such figures are the ones for 0.2 above.
+
+- **The gain is where the code changed.** Discovery can now pull an account's CRM history, and 4
+  of the 5 `history` leads came out right, against none in 0.2. On the other 43 leads the count
+  is the one 0.2's majority status reached: 41 of 43.
+- **One run per lead does not settle the overall figure.** 0.2 got 41, 41 and 42 of 48 in its
+  three repeats, and 0.3 got 45 in its one. The 95% intervals on the lead-level figure overlap:
+  72.8% to 92.8% for 0.2, 83.2% to 97.9% for 0.3.
+- **The three misses are cautious ones again.** Two `qualified` leads and one `disqualified`
+  lead were called `needs_discovery`. Two of the three are `borderline` and one is `history`.
+- **Discovery chose its tools the way the data is laid out.** 13 of the 48 runs made a call, 17
+  calls in all. All 5 `history` runs read the CRM history, all 6 `discovery` runs searched the
+  transcripts, and no `borderline` run called a tool.
+- **A whole run cost $0.0452 on average** at list prices: $2.17 for the 48, from $0.0088 to
+  $0.1180 a run. A run that ended `disqualified` cost $0.0227 on average, one that ended
+  `needs_discovery` $0.0515, and one that ended `qualified`, which also pays for the outreach
+  draft, $0.0587. `claude-opus-5-5` was 99.0% of the bill and research on `claude-haiku-5-5`
+  was 1.0%.
+- **That is the price of a lead in a batch.** The runs share their system prompts, so nearly
+  every run read them from the prompt cache instead of paying to write them. A pilot had just
+  run on the same prompts, so even the first runs did. One run on its own pays for the writes:
+  a single run of the sample lead from the command line cost $0.137 (its trace is in the
+  [main README](../README.md#tracing)), against $0.095 on average for the 6 eval runs that took
+  the same path, one discovery round and then a draft.
+
+##### Research on the cheaper model
+
+`0.3-research-on-opus` is the control for sending research to `claude-haiku-5-5`: the same
+version, leads and settings with research on `claude-opus-5-5`. **It is incomplete: 37 of the 48
+leads were scored.** The API refused the other 11 runs with HTTP 400 (`invalid_request_error`)
+for a reason on the account's side, not the model's, and they have not been run since. The 11
+are all 5 `borderline` leads, all 5 `history` leads and one `discovery` lead, so the control
+has nothing on the two categories where the agent makes its mistakes.
+
+`python -m evals.compare evals/results/status/0.3-baseline evals/results/status/0.3-research-on-opus`
+sets the two side by side on the 37 runs both made:
+
+| Compared on | Same status in both | Right, research on Haiku | Right, research on Opus | Cost per run, research on Haiku | Cost per run, research on Opus |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 37 runs (`clear` 32, `discovery` 5) | 37/37 | 37/37 | 37/37 | $0.0397 | $0.0527 |
+
+- **The status did not change on any of the 37.** Both configurations were right on all of
+  them. These are the two categories that were already at the ceiling, so this shows that the
+  cheaper research model did no harm on easy leads. It cannot show what it does on hard ones.
+- **A run cost $0.0130 less with research on Haiku** (standard error $0.0008): 75.4% of what
+  it cost with research on Opus. The control also wrote 7,709 more tokens to the prompt cache
+  on these runs, its research prompt being new to that model's cache. That is under a tenth of
+  the difference.
+- **The scores moved by about two points** in mean absolute difference (2.24 for `fit_score`,
+  2.00 for `intent_score`) with no direction to it (means of -0.41 and -0.32). 0.2's repeats of
+  one configuration had a standard deviation of 1.3 and 1.4.
+
+##### What has not been run on version 0.3
+
+- Repeats 2 and 3 of `0.3-baseline`, so there is no stability or score variance figure for 0.3.
+- The last 11 runs of `0.3-research-on-opus`.
+- The injection benchmark. Its results below are for version 0.2, which did research on
+  `claude-opus-5-5`. Nothing measured here says how `claude-haiku-5-5` at the research step
+  handles a planted instruction, or how the two variants planted in the CRM history fare.
+
+`--resume` adds the missing runs to the same result directories:
+
+```bash
+python -m evals.status_eval --name 0.3-baseline --full --repeats 3 --resume
+python -m evals.status_eval --name 0.3-research-on-opus --full --repeats 1 --research-model claude-opus-5-5 --resume
+```
+
+The figures on this page are checked against the committed rows by
+[`tests/test_evals_results.py`](../tests/test_evals_results.py). After a resume that test fails
+until the table and the text above say what the new rows say.
 
 ### The labeled leads
 
