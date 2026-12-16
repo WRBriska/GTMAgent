@@ -33,6 +33,15 @@ def ask(llm: ClaudeLLM):
     return llm.extract("SYSTEM PROMPT", "USER PROMPT", Qualification)
 
 
+def system_text(request: dict) -> str:
+    """The system prompt of a request, whether it was sent as text or as one cached block."""
+    system = request["system"]
+    if isinstance(system, str):
+        return system
+    (block,) = system
+    return block["text"]
+
+
 # ── Request shapes ───────────────────────────────────────────────────────────────────────────
 def test_default_model_uses_structured_outputs_with_the_refusal_fallback() -> None:
     client = FakeClient(beta=[message(VERDICT)])
@@ -43,7 +52,7 @@ def test_default_model_uses_structured_outputs_with_the_refusal_fallback() -> No
     (request,) = client.beta.messages.calls
     assert request["model"] == "claude-opus-5-5"
     assert request["max_tokens"] == 16_000
-    assert request["system"] == "SYSTEM PROMPT"
+    assert system_text(request) == "SYSTEM PROMPT"
     assert request["messages"] == [{"role": "user", "content": "USER PROMPT"}]
     assert request["betas"] == [REFUSAL_FALLBACK_BETA]
     assert request["fallbacks"] == "default"
@@ -103,6 +112,33 @@ def test_client_defaults_to_the_shared_one(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(config, "get_client", lambda: client)
 
     assert ask(ClaudeLLM(Settings())).output == EXPECTED
+
+
+# ── Prompt caching ───────────────────────────────────────────────────────────────────────────
+CACHED = {"type": "ephemeral"}
+
+
+def test_the_system_prompt_is_marked_for_the_cache_and_a_single_question_is_not() -> None:
+    client = FakeClient(beta=[message(VERDICT)])
+    ask(ClaudeLLM(Settings(), client=client))
+
+    (request,) = client.beta.messages.calls
+    # The system prompt is the same for every lead; the question is different each time, so
+    # caching it would cost the write premium and never be read back.
+    assert request["system"] == [{"type": "text", "text": "SYSTEM PROMPT", "cache_control": CACHED}]
+    assert "cache_control" not in request
+    assert request["messages"] == [{"role": "user", "content": "USER PROMPT"}]
+
+
+def test_caching_can_be_turned_off() -> None:
+    client = FakeClient(beta=[message(VERDICT), tool_message(tool_use("search_transcripts", {"query": "x"}))])
+    llm = ClaudeLLM(Settings(prompt_cache=False), client=client)
+    ask(llm)
+    converse(llm)
+
+    for request in client.beta.messages.calls:
+        assert request["system"] == "SYSTEM PROMPT"
+        assert "cache_control" not in request
 
 
 # ── One client per model ─────────────────────────────────────────────────────────────────────
@@ -170,9 +206,9 @@ def test_plain_json_is_the_last_resort() -> None:
     structured, plain = client.messages.calls
     assert "output_config" in structured
     assert "output_config" not in plain
-    assert plain["system"].startswith("SYSTEM PROMPT")
-    assert "Return one JSON object" in plain["system"]
-    assert '"fit_score"' in plain["system"]  # the schema is spelled out for the model
+    assert system_text(plain).startswith("SYSTEM PROMPT")
+    assert "Return one JSON object" in system_text(plain)
+    assert '"fit_score"' in system_text(plain)  # the schema is spelled out for the model
 
 
 def test_when_every_shape_is_rejected_the_first_error_is_raised() -> None:
@@ -425,7 +461,7 @@ def test_a_tool_turn_sends_strict_tools_and_the_answer_schema_together() -> None
     converse(ClaudeLLM(Settings(), client=client))
 
     (request,) = client.beta.messages.calls
-    assert request["system"] == "SYSTEM PROMPT"
+    assert system_text(request) == "SYSTEM PROMPT"
     assert request["messages"] == OPENING
     assert request["tools"] == [
         {
@@ -506,6 +542,32 @@ def test_tools_can_be_switched_off_for_a_turn_without_removing_them() -> None:
     assert request["tool_choice"] == {"type": "none"}
     assert [tool["name"] for tool in request["tools"]] == ["search_transcripts"]
     assert turn.output == FINDINGS
+    # Changing tool_choice sets the cached conversation aside, and no turn follows this one:
+    # writing the conversation to the cache here would be paid for and never read.
+    assert "cache_control" not in request
+
+
+def test_a_conversation_is_cached_as_it_grows() -> None:
+    client = FakeClient(
+        beta=[tool_message(tool_use("search_transcripts", {"query": "budget"})), message(FINDINGS)]
+    )
+    llm = ClaudeLLM(Settings(), client=client)
+    first = converse(llm)
+    result = {
+        "role": "user",
+        "content": [{"type": "tool_result", "tool_use_id": "toolu_01", "content": "Two passages."}],
+    }
+    converse(llm, [*OPENING, first.message, result])
+
+    opening, follow_up = client.beta.messages.calls
+    # Each turn asks for everything sent so far to be cached, so the next one reads it back.
+    assert opening["cache_control"] == follow_up["cache_control"] == CACHED
+    # The fixed prefix has its own breakpoint, which later rounds and other leads share.
+    assert opening["system"] == follow_up["system"]
+    assert opening["system"][0]["cache_control"] == CACHED
+    # Nothing already sent is touched: a cache is a prefix match, and the model checks its history.
+    assert follow_up["messages"][:1] == opening["messages"]
+    assert all("cache_control" not in str(item) for item in follow_up["messages"])
 
 
 def test_a_tool_call_on_a_turn_that_had_to_answer_is_an_error() -> None:
@@ -550,8 +612,8 @@ def test_a_tool_turn_steps_down_to_plain_json_like_any_other_request() -> None:
     structured, plain = client.messages.calls
     assert structured["tools"][0]["strict"] is True
     assert "strict" not in plain["tools"][0] and "output_config" not in plain
-    assert "When you have finished calling tools" in plain["system"]
-    assert '"open_questions"' in plain["system"]
+    assert "When you have finished calling tools" in system_text(plain)
+    assert '"open_questions"' in system_text(plain)
     assert turn.output == FINDINGS
 
 

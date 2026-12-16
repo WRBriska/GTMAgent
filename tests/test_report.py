@@ -249,7 +249,14 @@ def test_format_usage() -> None:
         "2 model call(s), 12,345 input + 678 output tokens"
     )
     cached = {"llm_calls": 1, "input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 4000}
-    assert report.format_usage(cached).endswith("(4,000 read from cache)")
+    # The input figure is the whole prompt, so a cached run compares with an uncached one.
+    assert report.format_usage(cached) == (
+        "1 model call(s), 4,010 input + 5 output tokens "
+        "(of the input, 4,000 read from the prompt cache and 0 written to it)"
+    )
+    written = {**cached, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 900}
+    assert "910 input" in report.format_usage(written)
+    assert "0 read from the prompt cache and 900 written to it" in report.format_usage(written)
 
 
 def by_model(**costs: Any) -> dict[str, dict[str, Any]]:

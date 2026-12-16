@@ -12,6 +12,10 @@ What :class:`ClaudeLLM` does on each call:
 - Opts in to the server-side refusal fallback (beta) on models that support it, so a request
   the model's safety classifiers decline is re-run on another model in the same round trip.
   Turn it off with ``Settings.refusal_fallback`` / ``GTM_REFUSAL_FALLBACK=0``.
+- Marks the prompt for the prompt cache: the fixed system prompt of every call, which is the
+  same for each lead, and in a conversation everything said so far, which each further turn
+  sends again. Tokens read back from the cache are billed at a fraction of the input price.
+  Turn it off with ``Settings.prompt_cache`` / ``GTM_PROMPT_CACHE=0``.
 - Checks ``stop_reason`` before reading the content: a refusal or a truncated response raises
   a typed error instead of surfacing as a JSON parsing failure.
 - Validates the JSON against the Pydantic model, and reports token usage.
@@ -51,6 +55,9 @@ REFUSAL_FALLBACK_MODELS = frozenset(
 )
 
 _USAGE_KEYS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+
+# A cache breakpoint with the default lifetime of five minutes.
+_CACHED = {"type": "ephemeral"}
 
 # Request shapes, from most to least capable.
 _WITH_FALLBACK = "structured outputs + refusal fallback"
@@ -448,10 +455,16 @@ class ClaudeLLM:
             if not allow_tools:
                 # The tools stay declared (the history refers to them); the model may not call one.
                 request["tool_choice"] = {"type": "none"}
+            elif settings.prompt_cache:
+                # A conversation sends everything again each turn. This caches what has been
+                # said so far, so the next turn reads it back instead of paying for it in
+                # full. Not on the turn that has to answer: changing tool_choice sets the
+                # cached conversation aside, and nothing would read what this turn wrote.
+                request["cache_control"] = _CACHED
         if shape == _PLAIN_JSON:
             instruction = _JSON_AFTER_TOOLS if tools else _JSON_ONLY
             return self.client.messages.create(
-                system=system + instruction + json.dumps(schema_json), **request
+                system=self._system(system + instruction + json.dumps(schema_json)), **request
             )
 
         output_config: dict[str, Any] = {"format": {"type": "json_schema", "schema": schema_json}}
@@ -459,13 +472,26 @@ class ClaudeLLM:
             output_config["effort"] = settings.effort
         if shape == _WITH_FALLBACK:
             return self.client.beta.messages.create(
-                system=system,
+                system=self._system(system),
                 output_config=output_config,
                 betas=[REFUSAL_FALLBACK_BETA],
                 fallbacks="default",
                 **request,
             )
-        return self.client.messages.create(system=system, output_config=output_config, **request)
+        return self.client.messages.create(
+            system=self._system(system), output_config=output_config, **request
+        )
+
+    def _system(self, text: str) -> Any:
+        """The system prompt as the request carries it: with a cache breakpoint at its end, or as plain text.
+
+        A stage's system prompt does not change from lead to lead, and tools are rendered
+        ahead of it, so the breakpoint covers both. A prompt shorter than the model's minimum
+        for caching is simply not cached.
+        """
+        if not self.settings.prompt_cache:
+            return text
+        return [{"type": "text", "text": text, "cache_control": _CACHED}]
 
     # ── response ─────────────────────────────────────────────────────────────────────────────
     def _check_stop_reason(self, response: Any) -> None:

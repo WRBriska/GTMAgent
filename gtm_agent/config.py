@@ -21,6 +21,7 @@ Environment variables (all optional):
 - ``GTM_ALLOWED_LINK_DOMAINS``: comma-separated domains the outreach draft may link to or
   e-mail. Default: none, so every link and address is removed for review.
 - ``GTM_REFUSAL_FALLBACK``: ``0`` disables the server-side refusal fallback. Default on.
+- ``GTM_PROMPT_CACHE``: ``0`` turns prompt caching off. Default on.
 - ``GTM_ICP_FILE``: path to a text file that replaces the built-in ICP.
 """
 
@@ -86,6 +87,8 @@ class Settings:
     """Questions one run may put to a person, in a run that is allowed to ask. 0 turns asking off."""
     allowed_link_domains: tuple[str, ...] = ()
     refusal_fallback: bool = True
+    prompt_cache: bool = True
+    """Mark the fixed part of each prompt, and a discovery conversation so far, for the prompt cache."""
     icp: str | None = None
     """Replacement ICP text; ``None`` uses the built-in profile in :mod:`gtm_agent.prompts`."""
 
@@ -146,6 +149,8 @@ class Settings:
             values["allowed_link_domains"] = tuple(part for part in domains.split(","))
         if (fallback := _get("GTM_REFUSAL_FALLBACK")) is not None:
             values["refusal_fallback"] = _to_bool("GTM_REFUSAL_FALLBACK", fallback)
+        if (cache := _get("GTM_PROMPT_CACHE")) is not None:
+            values["prompt_cache"] = _to_bool("GTM_PROMPT_CACHE", cache)
         if (icp_file := _get("GTM_ICP_FILE")) is not None:
             values["icp"] = read_icp_file(icp_file)
         return cls(**values)

@@ -330,6 +330,7 @@ All optional. Set them in the environment or in `.env`; see [.env.example](.env.
 | `GTM_MAX_HUMAN_QUESTIONS` | `2` | How many questions one run may put to a person when asking is on (0 to 10). `0` turns asking off. |
 | `GTM_ALLOWED_LINK_DOMAINS` | none | Comma-separated domains the outreach draft may link to or e-mail. |
 | `GTM_REFUSAL_FALLBACK` | on | `0` turns off the server-side refusal fallback (see Model and SDK notes). |
+| `GTM_PROMPT_CACHE` | on | `0` turns off prompt caching (see Model and SDK notes). |
 | `GTM_ICP_FILE` | built-in ICP | Text file with your ideal customer profile. See [examples/icp.txt](examples/icp.txt). |
 
 In code, `Settings.from_env()` reads these, and `Settings(...)` takes them as arguments (the ICP
@@ -460,6 +461,13 @@ model and are run by hand.
   free to call a tool or to answer; on the last turn a round allows, `tool_choice` is `none`.
   The model's own messages are sent back exactly as they came, thinking blocks included: the
   API checks that the history it is shown is the one the model produced.
+- **Prompt caching.** Each stage's system prompt is the same for every lead, so it carries a
+  cache breakpoint, and a discovery conversation asks for everything said so far to be
+  cached, because each further turn sends it again. Tokens read back from the cache are
+  billed at a fraction of the input price; writing them costs a quarter more than plain
+  input, once. It pays in batches and in discovery; a single lead that is settled in one
+  pass writes two prompts it never reads back, about a tenth of a cent. Cache entries last
+  five minutes. `GTM_PROMPT_CACHE=0` turns it off.
 - **Refusal fallback.** On models that support it, requests opt in to the server-side refusal
   fallback (beta `server-side-fallback-2026-07-01`): if the model's safety classifiers decline a
   request, the API re-runs it on another model in the same round trip, and the run log notes it.

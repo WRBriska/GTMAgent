@@ -256,6 +256,7 @@ def describe_settings(settings: Settings) -> dict[str, Any]:
         "max_tokens": settings.max_tokens,
         "max_discovery_rounds": settings.max_discovery_rounds,
         "refusal_fallback": settings.refusal_fallback,
+        "prompt_cache": settings.prompt_cache,
         "custom_icp": settings.icp is not None,
         "prices_as_of": pricing.PRICES_AS_OF,
         "commit": git_commit(),
@@ -318,6 +319,36 @@ def fraction(tally: dict[str, Any]) -> str:
     """``{"count", "total", "rate"}`` as ``12/15 (80.0%)``. The count may be named ``correct``."""
     count = tally["count"] if "count" in tally else tally["correct"]
     return f"{count}/{tally['total']} ({pct(tally['rate'])})"
+
+
+def usage_rows(usage: Mapping[str, Any]) -> list[tuple[Any, ...]]:
+    """The rows of a report's usage table, ``(what, total, per run)``.
+
+    ``usage`` is :func:`evals.metrics.usage_summary`. The API counts the part of a prompt that
+    went through the prompt cache separately; the input row is the whole prompt, so results
+    with and without caching compare, and the cache rows appear when there is something in
+    them.
+    """
+    total, per_run = usage["total"], usage["per_run"]
+    cached = (
+        ("cache_read_input_tokens", "read from the prompt cache"),
+        ("cache_creation_input_tokens", "written to the prompt cache"),
+    )
+
+    def prompt(counts: Mapping[str, Any]) -> float | None:
+        if counts.get("input_tokens") is None:
+            return None
+        return counts["input_tokens"] + sum(counts.get(key) or 0 for key, _ in cached)
+
+    rows: list[tuple[Any, ...]] = [
+        ("Model calls", total["llm_calls"], num(per_run["llm_calls"], 2)),
+        ("Input tokens", f"{prompt(total):,}", num(prompt(per_run), 0)),
+    ]
+    for key, label in cached:
+        if total.get(key):
+            rows.append((f"&nbsp;&nbsp;of which {label}", f"{total[key]:,}", num(per_run.get(key), 0)))
+    rows.append(("Output tokens", f"{total['output_tokens']:,}", num(per_run["output_tokens"], 0)))
+    return rows
 
 
 def cost_lines(

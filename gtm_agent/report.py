@@ -44,12 +44,18 @@ def format_usage(usage: Mapping[str, Any] | None) -> str:
     """One line of model usage, or an empty string when nothing was recorded."""
     if not usage or not usage.get("llm_calls"):
         return ""
+    # The API counts the part of a prompt that went through the prompt cache separately.
+    # The line gives the whole prompt, so runs with and without caching compare.
+    read = int(usage.get("cache_read_input_tokens") or 0)
+    written = int(usage.get("cache_creation_input_tokens") or 0)
+    prompt = int(usage.get("input_tokens") or 0) + read + written
     line = (
         f"{usage['llm_calls']} model call(s), "
-        f"{usage.get('input_tokens', 0):,} input + {usage.get('output_tokens', 0):,} output tokens"
+        f"{prompt:,} input + {usage.get('output_tokens', 0):,} output tokens"
     )
-    cached = usage.get("cache_read_input_tokens", 0)
-    return f"{line} ({cached:,} read from cache)" if cached else line
+    if not (read or written):
+        return line
+    return f"{line} (of the input, {read:,} read from the prompt cache and {written:,} written to it)"
 
 
 def format_cost(

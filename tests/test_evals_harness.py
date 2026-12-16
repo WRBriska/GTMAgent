@@ -223,6 +223,35 @@ def test_a_report_names_the_research_model_when_it_is_another_one() -> None:
     )
 
 
+def test_the_usage_table_counts_the_whole_prompt() -> None:
+    plain = {
+        "total": {"llm_calls": 4, "input_tokens": 9000, "output_tokens": 800},
+        "per_run": {"llm_calls": 2.0, "input_tokens": 4500.0, "output_tokens": 400.0},
+    }
+    assert harness.usage_rows(plain) == [
+        ("Model calls", 4, "2.00"),
+        ("Input tokens", "9,000", "4500"),
+        ("Output tokens", "800", "400"),
+    ]
+
+    cached = {
+        "total": {**plain["total"], "cache_read_input_tokens": 6000, "cache_creation_input_tokens": 1000},
+        "per_run": {
+            **plain["per_run"],
+            "cache_read_input_tokens": 3000.0,
+            "cache_creation_input_tokens": 500.0,
+        },
+    }
+    # The API reports cached tokens apart from the rest of the prompt. The table adds them back.
+    assert harness.usage_rows(cached) == [
+        ("Model calls", 4, "2.00"),
+        ("Input tokens", "16,000", "8000"),
+        ("&nbsp;&nbsp;of which read from the prompt cache", "6,000", "3000"),
+        ("&nbsp;&nbsp;of which written to the prompt cache", "1,000", "500"),
+        ("Output tokens", "800", "400"),
+    ]
+
+
 def test_a_row_records_what_the_run_cost() -> None:
     state = {
         "usage_by_model": {

@@ -912,20 +912,7 @@ def render_report(
         "",
         *table(
             ("", "Total", "Per run"),
-            [
-                ("Runs", runs, ""),
-                ("Model calls", usage["total"]["llm_calls"], num(usage["per_run"]["llm_calls"], 2)),
-                (
-                    "Input tokens",
-                    f"{usage['total']['input_tokens']:,}",
-                    num(usage["per_run"]["input_tokens"], 0),
-                ),
-                (
-                    "Output tokens",
-                    f"{usage['total']['output_tokens']:,}",
-                    num(usage["per_run"]["output_tokens"], 0),
-                ),
-            ],
+            [("Runs", runs, ""), *harness.usage_rows(usage)],
             align="lrr",
         ),
         "",
