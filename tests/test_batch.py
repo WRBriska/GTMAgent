@@ -190,6 +190,10 @@ def test_one_off_configuration_builds_a_graph() -> None:
     results = run_batch(LEADS[:1], llm=scripted())
     assert results[0].ok
 
+    main, research = scripted(), FakeLLM()
+    assert run_batch(LEADS[:1], llm=main, research_llm=research)[0].ok
+    assert research.schemas() == [ResearchBrief] and ResearchBrief not in main.schemas()
+
 
 # ── rank_results ─────────────────────────────────────────────────────────────────────────────
 def test_ranking_puts_the_best_prospects_first_and_failures_last() -> None:

@@ -35,7 +35,7 @@ from .batch import DEFAULT_WORKERS, BatchResult, load_leads, run_batch
 from .config import Settings
 from .errors import ConfigError, GTMAgentError, describe_error
 from .graph import build_graph, run_gtm_agent
-from .llm import ClaudeLLM, StructuredLLM
+from .llm import ClaudeLLM, StructuredLLM, stage_clients
 from .tools import MockProvider
 
 # Used when no lead is given on the command line.
@@ -96,6 +96,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     setup.add_argument("--icp-file", metavar="FILE", help="Text file with your ideal customer profile.")
     setup.add_argument("--model", help="Claude model id. Overrides GTM_MODEL.")
+    setup.add_argument(
+        "--research-model",
+        metavar="MODEL",
+        help="Claude model id for the research step. Overrides GTM_RESEARCH_MODEL.",
+    )
 
     output = parser.add_argument_group("output")
     output.add_argument(
@@ -109,7 +114,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _make_llm(settings: Settings) -> StructuredLLM:
-    """Build the model client. The one place the CLI needs credentials."""
+    """Build a model client for ``settings.model``. The one place the CLI needs credentials."""
     if not config.has_credentials():
         raise ConfigError(config.NO_CREDENTIALS)
     return ClaudeLLM(settings)
@@ -125,6 +130,13 @@ def _use_utf8_streams() -> None:
 def _progress(enabled: bool, message: str) -> None:
     if enabled:
         print(message, file=sys.stderr, flush=True)
+
+
+def _models(settings: Settings) -> str:
+    """The models a run uses, for the progress line."""
+    if settings.research_model == settings.model:
+        return f"model={settings.model}"
+    return f"model={settings.model}, research={settings.research_model}"
 
 
 def _ask_on_terminal(question: dict[str, Any]) -> str | None:
@@ -190,7 +202,7 @@ def _run_single(args: argparse.Namespace, graph: Any, settings: Settings) -> int
     verbose = not args.quiet
     lead = _lead_from_args(args)
     name = lead.get("company") or lead.get("domain")
-    _progress(verbose, f"Running GTM agent on '{name}' (model={settings.model})…")
+    _progress(verbose, f"Running GTM agent on '{name}' ({_models(settings)})…")
 
     def on_update(_node: str, update: dict[str, Any]) -> None:
         for line in update.get("log") or []:
@@ -215,7 +227,7 @@ def _run_batch(args: argparse.Namespace, graph: Any, settings: Settings) -> int:
     _progress(
         verbose,
         f"Running GTM agent on {total} lead(s) from {args.batch} "
-        f"(model={settings.model}, workers={args.workers})…",
+        f"({_models(settings)}, workers={args.workers})…",
     )
     finished = 0
 
@@ -254,9 +266,11 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
 
     settings = Settings.from_env().with_overrides(
         model=args.model,
+        research_model=args.research_model,
         icp=config.read_icp_file(args.icp_file) if args.icp_file else None,
     )
-    graph = build_graph(settings=settings, provider=provider, llm=_make_llm(settings))
+    llm, research_llm = stage_clients(settings, _make_llm)
+    graph = build_graph(settings=settings, provider=provider, llm=llm, research_llm=research_llm)
     return _run_batch(args, graph, settings) if args.batch else _run_single(args, graph, settings)
 
 

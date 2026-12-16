@@ -17,7 +17,9 @@ Flow::
 
     recommend → guard → END
 
-``intake`` validates and sanitizes the lead and resets the run's channels. A discovery round
+``intake`` validates and sanitizes the lead and resets the run's channels. ``research`` runs on
+its own, cheaper model (``Settings.research_model``); every other stage runs on
+``Settings.model``. A discovery round
 is a conversation: ``discovery`` takes the model's turns and ``discovery_tools`` runs the
 tools it calls, at most :data:`gtm_agent.discovery.MAX_TURNS` turns a round. The
 discovery/qualify loop runs at most ``Settings.max_discovery_rounds`` times; after that the
@@ -44,7 +46,7 @@ from langgraph.types import Command, Overwrite
 
 from .config import Settings
 from .errors import GTMAgentError
-from .llm import ClaudeLLM, StructuredLLM
+from .llm import ClaudeLLM, StructuredLLM, stage_clients
 from .nodes import GTMNodes
 from .state import GTMState
 from .tools import AccountDataProvider, MockProvider, Toolkit
@@ -78,6 +80,7 @@ def build_graph(
     settings: Settings | None = None,
     provider: AccountDataProvider | None = None,
     llm: StructuredLLM | None = None,
+    research_llm: StructuredLLM | None = None,
 ) -> Any:
     """Compile and return the GTM agent graph.
 
@@ -87,16 +90,24 @@ def build_graph(
             resume across processes.
         settings: Model, limits, ICP and link allowlist. Defaults to ``Settings.from_env()``.
         provider: Where account data comes from. Defaults to the built-in mock accounts.
-        llm: The model client. Defaults to :class:`~gtm_agent.llm.ClaudeLLM` with ``settings``.
+        llm: The model client. Defaults to :class:`~gtm_agent.llm.ClaudeLLM` with ``settings``,
+            and a second one on ``settings.research_model`` for the research step.
+        research_llm: The model client for the research step. Defaults to ``llm`` when that
+            is given: a client you pass in serves every stage unless you pass two.
 
     One compiled graph can serve many runs, concurrently, as long as each has its own
     ``thread_id``.
     """
     settings = settings or Settings.from_env()
+    if llm is None:
+        llm, own_research_llm = stage_clients(settings, ClaudeLLM)
+    else:
+        own_research_llm = llm
     nodes = GTMNodes(
         settings,
         Toolkit(provider if provider is not None else MockProvider()),
-        llm if llm is not None else ClaudeLLM(settings),
+        llm,
+        research_llm if research_llm is not None else own_research_llm,
     )
 
     builder = StateGraph(GTMState)
@@ -133,14 +144,15 @@ def resolve_graph(
     settings: Settings | None,
     provider: AccountDataProvider | None,
     llm: StructuredLLM | None,
+    research_llm: StructuredLLM | None = None,
 ) -> Any:
     """Return ``graph``, or build one from the other arguments. Passing both is an error."""
     if graph is None:
-        return build_graph(settings=settings, provider=provider, llm=llm)
-    if settings is not None or provider is not None or llm is not None:
+        return build_graph(settings=settings, provider=provider, llm=llm, research_llm=research_llm)
+    if any(given is not None for given in (settings, provider, llm, research_llm)):
         raise ValueError(
-            "settings, provider and llm configure a new graph; pass them to build_graph() "
-            "instead of alongside an existing graph."
+            "settings, provider, llm and research_llm configure a new graph; pass them to "
+            "build_graph() instead of alongside an existing graph."
         )
     return graph
 
@@ -234,6 +246,7 @@ def run_gtm_agent(
     settings: Settings | None = None,
     provider: AccountDataProvider | None = None,
     llm: StructuredLLM | None = None,
+    research_llm: StructuredLLM | None = None,
 ) -> GTMState:
     """Run a lead through the pipeline and return the final state.
 
@@ -258,13 +271,14 @@ def run_gtm_agent(
             the state comes back with the question in ``pending_question``, and
             ``resume_gtm_agent(thread_id, graph=graph, answer=...)`` continues it. That needs
             a ``thread_id``.
-        settings, provider, llm: Build a one-off graph with these, when ``graph`` is not given.
+        settings, provider, llm, research_llm: Build a one-off graph with these, when ``graph``
+            is not given. See :func:`build_graph`.
 
     Raises:
         GTMAgentError: The lead is unusable, or the model declined or returned unusable output.
         anthropic.APIError: The API call failed (authentication, rate limit, network).
     """
-    graph = resolve_graph(graph, settings, provider, llm)
+    graph = resolve_graph(graph, settings, provider, llm, research_llm)
     stop_before = (stop_before,) if isinstance(stop_before, str) else tuple(stop_before)
     unknown = sorted(set(stop_before) - set(NODE_NAMES))
     if unknown:

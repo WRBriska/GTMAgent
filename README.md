@@ -53,6 +53,7 @@ placeholder record, so the verdict reflects the missing data instead of a guess.
 | `--data FILE` | JSON file of account records to use in place of the built-in samples. |
 | `--icp-file FILE` | Text file with your ICP, replacing the built-in one. |
 | `--model ID` | Claude model id. Overrides `GTM_MODEL`. |
+| `--research-model ID` | Claude model id for the research step. Overrides `GTM_RESEARCH_MODEL`. |
 | `--format text\|json\|markdown` | Report format. Default `text`. |
 | `--output FILE` | Write the report to a file instead of standard output. |
 | `--quiet` | No progress lines. |
@@ -271,7 +272,7 @@ START → intake → research → qualify
 | Node | What it does | Model call |
 |------|--------------|:----------:|
 | `intake` | Checks that the lead names an account, sanitizes it, and clears whatever an earlier run left on the thread. | no |
-| `research` | Pulls firmographics, buying signals and the CRM record, and distills a factual brief. | yes |
+| `research` | Pulls firmographics, buying signals and the CRM record, and distills a factual brief. | yes, on the research model |
 | `qualify` | Scores fit and intent against the ICP and returns a status. | yes |
 | `discovery` | Takes one model turn of the discovery conversation: the model calls tools, or reports what it captured and what is still open. | yes, unless nothing is on file and nobody can be asked |
 | `discovery_tools` | Runs the tool calls of that turn and hands back the results. A question for a person pauses the run here until it is answered. | no |
@@ -320,8 +321,10 @@ All optional. Set them in the environment or in `.env`; see [.env.example](.env.
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
-| `GTM_MODEL` | `claude-opus-5-5` | Claude model id. |
+| `GTM_MODEL` | `claude-opus-5-5` | Claude model id for qualification, discovery and the recommendation. |
 | `GTM_EFFORT` | the model's own default | `low`, `medium`, `high`, `xhigh` or `max`. |
+| `GTM_RESEARCH_MODEL` | `claude-haiku-5-5` | Claude model id for the research step. The same id as `GTM_MODEL` runs every step on one model. |
+| `GTM_RESEARCH_EFFORT` | the model's own default | Effort for the research model. It is not taken from `GTM_EFFORT`. |
 | `GTM_MAX_TOKENS` | `16000` | Output cap per model call. The model's thinking counts toward it. |
 | `GTM_MAX_DISCOVERY_ROUNDS` | `2` | How often discovery may loop back into qualification (0 to 10). |
 | `GTM_MAX_HUMAN_QUESTIONS` | `2` | How many questions one run may put to a person when asking is on (0 to 10). `0` turns asking off. |
@@ -444,6 +447,12 @@ model and are run by hand.
   thinking counts toward `GTM_MAX_TOKENS`, which is why the default cap is 16,000. A response
   that hits the cap raises an error that says so. No sampling parameters are sent; current
   Claude models reject them.
+- **Research model.** The research step runs on `GTM_RESEARCH_MODEL`, `claude-haiku-5-5` by
+  default. It only distills records into a brief, and qualification reads the raw records
+  next to that brief, so the verdict does not rest on the smaller model. Claude Haiku 5.5
+  has no server-side refusal fallback: if it declines a research request, the pipeline asks
+  the main model instead and the run log notes it. In code, `build_graph(llm=...)` uses the
+  client you pass for every step unless you also pass `research_llm=...`.
 - **Structured outputs.** Each call constrains the response to the stage's JSON Schema
   (`output_config.format`) and validates it again with Pydantic.
 - **Tool use.** Discovery declares its tools with strict schemas in the same request as the

@@ -479,6 +479,8 @@ def test_on_update_receives_plain_updates(make_graph) -> None:
 def test_graph_and_configuration_cannot_be_passed_together(make_graph) -> None:
     with pytest.raises(ValueError, match="build_graph"):
         run_gtm_agent(NORTHWIND, graph=make_graph(), settings=Settings())
+    with pytest.raises(ValueError, match="research_llm"):
+        run_gtm_agent(NORTHWIND, graph=make_graph(), research_llm=FakeLLM())
 
 
 def test_one_off_configuration_builds_a_graph() -> None:
@@ -492,6 +494,89 @@ def test_one_off_configuration_builds_a_graph() -> None:
 def test_default_graph_builds_without_credentials() -> None:
     graph = build_graph()
     assert set(NODE_NAMES) <= set(graph.get_graph().nodes)
+
+
+# ── Research on its own model ────────────────────────────────────────────────────────────────
+def test_research_runs_on_its_own_client() -> None:
+    main, research = FakeLLM(model="claude-opus-5-5"), FakeLLM(model="claude-haiku-5-5")
+    state = run_gtm_agent(NORTHWIND, llm=main, research_llm=research)
+
+    assert research.schemas() == [ResearchBrief]
+    assert main.schemas() == [Qualification, Recommendation]
+    assert state["usage"]["llm_calls"] == 3
+    assert {model: entry["llm_calls"] for model, entry in state["usage_by_model"].items()} == {
+        "claude-haiku-5-5": 1,
+        "claude-opus-5-5": 2,
+    }
+
+
+def test_a_client_passed_alone_serves_every_stage() -> None:
+    llm = FakeLLM()
+    run_gtm_agent(NORTHWIND, settings=Settings(research_model="claude-sonnet-5-5"), llm=llm)
+
+    assert llm.schemas() == [ResearchBrief, Qualification, Recommendation]
+
+
+def test_without_a_client_the_graph_builds_one_for_each_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    made: dict[str, FakeLLM] = {}
+
+    def make(settings: Settings) -> FakeLLM:
+        assert settings.model not in made
+        made[settings.model] = FakeLLM(model=settings.model)
+        return made[settings.model]
+
+    monkeypatch.setattr("gtm_agent.graph.ClaudeLLM", make)
+
+    run_gtm_agent(NORTHWIND, settings=Settings())
+    assert made["claude-haiku-5-5"].schemas() == [ResearchBrief]
+    assert made["claude-opus-5-5"].schemas() == [Qualification, Recommendation]
+
+    made.clear()
+    run_gtm_agent(NORTHWIND, settings=Settings(research_model="claude-opus-5-5"))
+    assert list(made) == ["claude-opus-5-5"]
+    assert made["claude-opus-5-5"].schemas() == [ResearchBrief, Qualification, Recommendation]
+
+
+def test_the_main_model_answers_when_the_research_model_declines() -> None:
+    refusal = LLMRefusalError("cyber")
+    refusal.attempts = ({"model": "claude-haiku-5-5", "input_tokens": 900, "output_tokens": 0},)
+    main = FakeLLM(model="claude-opus-5-5")
+    research = FakeLLM({ResearchBrief: refusal}, model="claude-haiku-5-5")
+
+    state, nodes = run(build_graph(llm=main, research_llm=research), NORTHWIND)
+
+    assert nodes == ["intake", "research", "qualify", "recommend", "guard"]
+    assert main.schemas() == [ResearchBrief, Qualification, Recommendation]
+    assert main.calls[0].user == research.calls[0].user  # the same request, to another model
+    assert state["research"]["industry"] == "Logistics"
+    assert state["log"][:2] == [
+        "Researched Northwind Logistics: 4 buying-signal record(s) on file.",
+        "The research model declined the request; the main model answered instead (refusal fallback).",
+    ]
+    # The declined call was made, and what it used is on the bill of the model that declined.
+    assert state["usage"]["llm_calls"] == 4
+    assert state["usage"]["input_tokens"] == 900 + 3 * 100
+    declined = state["usage_by_model"]["claude-haiku-5-5"]
+    assert (declined["llm_calls"], declined["input_tokens"], declined["output_tokens"]) == (1, 900, 0)
+    assert declined["cost_usd"] == pytest.approx(0.00009)
+    assert state["usage_by_model"]["claude-opus-5-5"]["llm_calls"] == 3
+
+
+def test_a_refusal_ends_the_run_when_one_model_does_everything(make_graph) -> None:
+    llm = FakeLLM({ResearchBrief: LLMRefusalError("cyber")})
+
+    with pytest.raises(LLMRefusalError):
+        run_gtm_agent(NORTHWIND, graph=make_graph(llm))
+    assert llm.schemas() == [ResearchBrief]  # the model that declined is not asked again
+
+
+def test_only_a_refusal_sends_research_to_the_main_model() -> None:
+    main = FakeLLM()
+    research = FakeLLM({ResearchBrief: LLMOutputError("not JSON")})
+
+    with pytest.raises(LLMOutputError):
+        run_gtm_agent(NORTHWIND, llm=main, research_llm=research)
+    assert main.calls == []
 
 
 def test_configuration_reaches_the_prompts(make_graph) -> None:

@@ -38,7 +38,9 @@ def test_default_run_uses_the_sample_lead(llm: FakeLLM, capsys: pytest.CaptureFi
 
     assert "GTM AGENT REPORT — Northwind Logistics" in out
     assert "  Status   : qualified" in out
-    assert err.startswith("Running GTM agent on 'Northwind Logistics' (model=claude-opus-5-5)")
+    assert err.startswith(
+        "Running GTM agent on 'Northwind Logistics' (model=claude-opus-5-5, research=claude-haiku-5-5)"
+    )
     assert "  · Qualification: qualified (fit=85, intent=80)." in err
     assert lead_seen_by(llm) == cli.SAMPLE_LEAD
 
@@ -235,8 +237,50 @@ def test_model_option_overrides_the_environment(
 
     assert cli.main([]) == 0
     assert cli.main(["--model", "claude-sonnet-5-5"]) == 0
-    assert seen == ["claude-opus-4-8", "claude-sonnet-5-5"]
-    assert "(model=claude-sonnet-5-5)" in capsys.readouterr().err
+    # One client for the main model and one for the research model, which --model leaves alone.
+    assert seen == ["claude-opus-4-8", "claude-haiku-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
+    assert "(model=claude-sonnet-5-5, research=claude-haiku-5-5)" in capsys.readouterr().err
+
+
+def test_research_model_option_overrides_the_environment(
+    llm: FakeLLM, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seen: list[str] = []
+    monkeypatch.setattr(cli, "_make_llm", lambda settings: seen.append(settings.model) or llm)
+    monkeypatch.setenv("GTM_RESEARCH_MODEL", "claude-sonnet-5")
+
+    assert cli.main([]) == 0
+    assert cli.main(["--research-model", "claude-sonnet-5-5"]) == 0
+    assert seen == ["claude-opus-5-5", "claude-sonnet-5", "claude-opus-5-5", "claude-sonnet-5-5"]
+    assert "(model=claude-opus-5-5, research=claude-sonnet-5-5)" in capsys.readouterr().err
+
+
+def test_one_model_for_every_step_builds_one_client(
+    llm: FakeLLM, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seen: list[str] = []
+    monkeypatch.setattr(cli, "_make_llm", lambda settings: seen.append(settings.model) or llm)
+
+    assert cli.main(["--research-model", "claude-opus-5-5"]) == 0
+    assert seen == ["claude-opus-5-5"]
+    assert "(model=claude-opus-5-5)" in capsys.readouterr().err
+
+
+def test_research_goes_to_the_research_model_and_the_rest_to_the_main_one(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clients: dict[str, FakeLLM] = {}
+
+    def make(settings: config.Settings) -> FakeLLM:
+        return clients.setdefault(settings.model, FakeLLM(model=settings.model))
+
+    monkeypatch.setattr(cli, "_make_llm", make)
+    assert cli.main(["--format", "json", "--quiet"]) == 0
+
+    assert clients["claude-haiku-5-5"].schemas() == [ResearchBrief]
+    assert clients["claude-opus-5-5"].schemas() == [Qualification, Recommendation]
+    payload = json.loads(capsys.readouterr().out)
+    assert sorted(payload["cost"]["by_model"]) == ["claude-haiku-5-5", "claude-opus-5-5"]
 
 
 def test_icp_file_replaces_the_built_in_profile(llm: FakeLLM, tmp_path: Path) -> None:
@@ -303,7 +347,10 @@ def test_batch_prints_a_ranked_table(
 
     assert "GTM AGENT BATCH — 2 lead(s): 2 succeeded, 0 failed" in out
     assert out.index("Northwind Logistics") < out.index("TinyFox Studio")
-    assert f"Running GTM agent on 2 lead(s) from {leads_file} (model=claude-opus-5-5, workers=2)" in err
+    assert (
+        f"Running GTM agent on 2 lead(s) from {leads_file} "
+        "(model=claude-opus-5-5, research=claude-haiku-5-5, workers=2)"
+    ) in err
     assert "[2/2]" in err and "Northwind Logistics: qualified (fit 85, intent 80), priority high" in err
 
 

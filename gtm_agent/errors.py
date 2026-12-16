@@ -7,6 +7,8 @@ wrapped; :func:`describe_error` turns either kind into one line for a person to 
 
 from __future__ import annotations
 
+from typing import Any
+
 import anthropic
 
 
@@ -24,6 +26,13 @@ class LeadValidationError(GTMAgentError):
 
 class LLMError(GTMAgentError):
     """The model call completed but did not produce a usable result."""
+
+    attempts: tuple[dict[str, Any], ...] = ()
+    """The model attempts behind the failed call, as in :attr:`gtm_agent.llm.LLMResult.attempts`.
+
+    Set when the response that could not be used reported its usage: a declined or cut-off
+    response is still a response, and its tokens may have been billed.
+    """
 
 
 class LLMRefusalError(LLMError):
@@ -53,7 +62,10 @@ def describe_error(exc: BaseException) -> str:
     if isinstance(exc, anthropic.PermissionDeniedError):
         return f"This credential is not allowed to make that request (403): {exc.message}"
     if isinstance(exc, anthropic.NotFoundError):
-        return f"Model not found or not available to this account (404). Check GTM_MODEL. {exc.message}"
+        return (
+            "Model not found or not available to this account (404). Check GTM_MODEL and "
+            f"GTM_RESEARCH_MODEL. {exc.message}"
+        )
     if isinstance(exc, anthropic.RateLimitError):
         return "Rate limited (429) after the SDK's retries. Try again shortly, or lower --workers."
     if isinstance(exc, anthropic.APIStatusError):

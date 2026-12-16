@@ -4,6 +4,10 @@ Each node reads from :class:`~gtm_agent.state.GTMState`, calls the account-data 
 the model, and returns a partial state update. Nodes hold no per-run state, so one
 :class:`GTMNodes` (and the graph built from it) can serve many runs at once.
 
+Research has its own model client. Distilling records into a brief is extraction, which a
+small model does at a fraction of the price; the verdict, discovery and the draft stay on the
+main model, and qualification reads the raw records next to the brief.
+
 Everything a node puts in a prompt goes through :func:`gtm_agent.security.untrusted_block`,
 including what earlier stages wrote: a summary distilled from poisoned notes is not more
 trustworthy than the notes.
@@ -27,7 +31,7 @@ from pydantic import BaseModel
 from . import discovery as lookups
 from . import pricing, prompts, security
 from .config import Settings
-from .errors import LeadValidationError
+from .errors import LeadValidationError, LLMRefusalError
 from .llm import LLMResult, LLMTurn, StructuredLLM, ToolSpec, tool_calls_in, validate_output
 from .schemas import DiscoveryResult, Qualification, Recommendation, ResearchBrief
 from .state import GTMState, merge_usage
@@ -125,6 +129,13 @@ class _Notes:
         self.sanitized(result.source, result.flags)
         return result
 
+    def spent(self, usage: Mapping[str, int], attempts: Iterable[Mapping[str, Any]]) -> None:
+        """Add one model call: its summed ``usage``, and each of its ``attempts`` under its model."""
+        self.usage = merge_usage(self.usage, usage)
+        for attempt in attempts:
+            model, entry = pricing.attempt_record(attempt)
+            self.by_model = pricing.merge_usage_by_model(self.by_model, {model: entry})
+
     def update(self, headline: str | None = None) -> dict[str, Any]:
         """The node's contribution to ``log``, ``security_events``, ``usage`` and ``usage_by_model``."""
         log = [headline, *self.log] if headline else list(self.log)
@@ -139,26 +150,62 @@ class _Notes:
 class GTMNodes:
     """The pipeline's nodes and routers, bound to one configuration."""
 
-    def __init__(self, settings: Settings, toolkit: Toolkit, llm: StructuredLLM) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        toolkit: Toolkit,
+        llm: StructuredLLM,
+        research_llm: StructuredLLM | None = None,
+    ) -> None:
         self.settings = settings
         self.toolkit = toolkit
         self.llm = llm
+        # The research step's client. The same object as ``llm`` when one model does everything.
+        self.research_llm = research_llm if research_llm is not None else llm
         self._research_system = prompts.research_system()
         self._qualify_system = prompts.qualify_system(settings.icp)
         self._discovery_system = prompts.discovery_system()
         self._recommend_system = prompts.recommend_system(settings.icp, settings.allowed_link_domains)
 
-    def _ask(self, notes: _Notes, system: str, user: str, schema: type[BaseModel]) -> dict[str, Any]:
+    def _ask(
+        self,
+        notes: _Notes,
+        system: str,
+        user: str,
+        schema: type[BaseModel],
+        *,
+        llm: StructuredLLM | None = None,
+    ) -> dict[str, Any]:
         """Run one model call and return its output without ``manipulation_attempts``.
 
         The attempts the model reported become security events. The output is validated here as
         well as in the model client, so the nodes can rely on its shape whichever
-        :class:`~gtm_agent.llm.StructuredLLM` was injected.
+        :class:`~gtm_agent.llm.StructuredLLM` was injected. ``llm`` is the client to ask; the
+        main one unless given.
         """
-        result = self.llm.extract(system, user, schema)
+        result = (llm if llm is not None else self.llm).extract(system, user, schema)
         output = self._accept(notes, schema, result.output)
         self._account(notes, result)
         return output
+
+    def _research_brief(self, notes: _Notes, user: str) -> dict[str, Any]:
+        """Ask the research model for the brief, and the main model if the research model declines.
+
+        The API re-runs a declined request on another model only for some models, and a small
+        research model may not be one of them. Account notes are outside text and can trip a
+        safety classifier, so without this a run could fail at its first step on an account
+        the main model would have handled. What the declined call used is still counted.
+        """
+        if self.research_llm is self.llm:
+            return self._ask(notes, self._research_system, user, ResearchBrief)
+        try:
+            return self._ask(notes, self._research_system, user, ResearchBrief, llm=self.research_llm)
+        except LLMRefusalError as declined:
+            notes.spent(pricing.call_usage(declined.attempts), declined.attempts)
+            notes.log.append(
+                "The research model declined the request; the main model answered instead (refusal fallback)."
+            )
+            return self._ask(notes, self._research_system, user, ResearchBrief)
 
     def _converse(
         self,
@@ -200,12 +247,9 @@ class GTMNodes:
                 f"The primary model declined the {notes.stage} request; "
                 f"{result.model or 'a fallback model'} answered instead (refusal fallback)."
             )
-        notes.usage = merge_usage(notes.usage, result.usage)
         # A client that does not list its attempts made one, on the model it names.
         attempts = getattr(result, "attempts", None) or ({"model": result.model, **result.usage},)
-        for attempt in attempts:
-            model, entry = pricing.attempt_record(attempt)
-            notes.by_model = pricing.merge_usage_by_model(notes.by_model, {model: entry})
+        notes.spent(result.usage, attempts)
 
     # ── Nodes ────────────────────────────────────────────────────────────────────────────────
     def intake(self, state: GTMState) -> dict[str, Any]:
@@ -261,7 +305,7 @@ class GTMNodes:
             (signals.source, signals.data),
             (crm.source, crm.data),
         )
-        brief = self._ask(notes, self._research_system, user, ResearchBrief)
+        brief = self._research_brief(notes, user)
 
         research = {
             **brief,

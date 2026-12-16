@@ -93,13 +93,14 @@ def run_batch(
     settings: Settings | None = None,
     provider: AccountDataProvider | None = None,
     llm: StructuredLLM | None = None,
+    research_llm: StructuredLLM | None = None,
 ) -> list[BatchResult]:
     """Run every lead and return one :class:`BatchResult` per lead, in input order.
 
     Args:
         leads: The leads to work.
         graph: A graph from :func:`gtm_agent.build_graph`. Built from ``settings``,
-            ``provider`` and ``llm`` when omitted.
+            ``provider``, ``llm`` and ``research_llm`` when omitted.
         max_workers: How many leads run at once. Lower it if the API rate-limits you.
         on_result: Called in the calling thread as each lead finishes, in completion order.
 
@@ -108,7 +109,7 @@ def run_batch(
     """
     if max_workers < 1:
         raise ValueError("max_workers must be at least 1.")
-    graph = resolve_graph(graph, settings, provider, llm)
+    graph = resolve_graph(graph, settings, provider, llm, research_llm)
     items = list(leads)
     batch_id = uuid.uuid4().hex[:12]
     stop = threading.Event()

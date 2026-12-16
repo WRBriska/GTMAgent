@@ -31,7 +31,7 @@ import functools
 import json
 import logging
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -156,6 +156,20 @@ class StructuredLLM(Protocol):
         one turn of a conversation to the next.
         """
         ...
+
+
+def stage_clients(
+    settings: Settings, make: Callable[[Settings], StructuredLLM]
+) -> tuple[StructuredLLM, StructuredLLM]:
+    """Build a pipeline's two model clients with ``make``: ``(main, research)``.
+
+    ``make`` is called with the settings each client is to read: ``settings`` for the main
+    one and ``settings.for_research()`` for the research one. When the two are equal,
+    research shares the main client and ``make`` is called once.
+    """
+    main = make(settings)
+    research = settings.for_research()
+    return main, (main if research == settings else make(research))
 
 
 @functools.cache
@@ -455,18 +469,26 @@ class ClaudeLLM:
 
     # ── response ─────────────────────────────────────────────────────────────────────────────
     def _check_stop_reason(self, response: Any) -> None:
+        """Raise the error for a response that stopped without a usable answer, with its usage attached."""
+        error = self._stop_error(response)
+        if error is not None:
+            error.attempts = _read_usage(response, self.settings.model)[2]
+            raise error
+
+    def _stop_error(self, response: Any) -> LLMError | None:
         reason = getattr(response, "stop_reason", None)
         if reason == "refusal":
             # stop_details is informational and may be absent even on a refusal.
             details = getattr(response, "stop_details", None)
-            raise LLMRefusalError(
+            return LLMRefusalError(
                 category=_field(details, "category") if details is not None else None,
                 explanation=_field(details, "explanation") if details is not None else None,
             )
         if reason == "max_tokens":
-            raise LLMTruncatedError(
+            return LLMTruncatedError(
                 f"The response reached the {self.settings.max_tokens}-token output cap before it was "
                 "complete. Raise GTM_MAX_TOKENS; the model's thinking counts toward the cap."
             )
         if reason == "model_context_window_exceeded":
-            raise LLMError("The request did not fit in the model's context window.")
+            return LLMError("The request did not fit in the model's context window.")
+        return None

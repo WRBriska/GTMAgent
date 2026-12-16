@@ -12,7 +12,15 @@ from anthropic.types import ThinkingBlock, ToolUseBlock
 
 from gtm_agent import ClaudeLLM, Settings, config
 from gtm_agent.errors import ConfigError, LLMError, LLMOutputError, LLMRefusalError, LLMTruncatedError
-from gtm_agent.llm import REFUSAL_FALLBACK_BETA, ToolCall, ToolSpec, _loads, json_schema_for, validate_output
+from gtm_agent.llm import (
+    REFUSAL_FALLBACK_BETA,
+    ToolCall,
+    ToolSpec,
+    _loads,
+    json_schema_for,
+    stage_clients,
+    validate_output,
+)
 from gtm_agent.schemas import DiscoveryResult, Qualification
 from tests import fakes
 from tests.fakes import FakeClient, bad_request, message, tool_message, tool_use
@@ -95,6 +103,45 @@ def test_client_defaults_to_the_shared_one(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(config, "get_client", lambda: client)
 
     assert ask(ClaudeLLM(Settings())).output == EXPECTED
+
+
+# ── One client per model ─────────────────────────────────────────────────────────────────────
+def test_the_research_client_asks_the_research_model_at_its_own_effort() -> None:
+    client = FakeClient(messages=[message(VERDICT)])
+    settings = Settings(effort="high", research_effort="low")
+    ask(ClaudeLLM(settings.for_research(), client=client))
+
+    # Claude Haiku 5.5 has no server-side refusal fallback, so the request does not ask for one.
+    assert client.beta.messages.calls == []
+    (request,) = client.messages.calls
+    assert request["model"] == "claude-haiku-5-5"
+    assert request["output_config"]["effort"] == "low"
+
+
+def test_a_pipeline_gets_one_client_per_distinct_model() -> None:
+    made: list[Settings] = []
+
+    def make(settings: Settings) -> ClaudeLLM:
+        made.append(settings)
+        return ClaudeLLM(settings, client=FakeClient())
+
+    main, research = stage_clients(Settings(), make)
+    assert main is not research
+    assert [settings.model for settings in made] == ["claude-opus-5-5", "claude-haiku-5-5"]
+
+    made.clear()
+    one_model = Settings(research_model="claude-opus-5-5")
+    main, research = stage_clients(one_model, make)
+    assert main is research and made == [one_model]
+
+    # The same model at another effort sends different requests, so it is another client.
+    made.clear()
+    main, research = stage_clients(Settings(research_model="claude-opus-5-5", research_effort="low"), make)
+    assert main is not research
+    assert [(settings.model, settings.effort) for settings in made] == [
+        ("claude-opus-5-5", None),
+        ("claude-opus-5-5", "low"),
+    ]
 
 
 # ── Stepping down when a request shape is rejected ───────────────────────────────────────────
@@ -194,6 +241,33 @@ def test_truncated_response_names_the_fix() -> None:
 
     with pytest.raises(LLMTruncatedError, match="GTM_MAX_TOKENS"):
         ask(ClaudeLLM(Settings(), client=client))
+
+
+@pytest.mark.parametrize(
+    ("stop_reason", "error"), [("refusal", LLMRefusalError), ("max_tokens", LLMTruncatedError)]
+)
+def test_a_response_that_cannot_be_used_still_says_what_it_used(
+    stop_reason: str, error: type[LLMError]
+) -> None:
+    # A declined or cut-off response is still a response. Whoever carries on after one (the
+    # research step hands a refusal to the main model) can count what it used.
+    unusable = message(
+        "", stop_reason=stop_reason, content=[], model="claude-haiku-5-5", usage=fakes.usage(900, 12)
+    )
+    llm = ClaudeLLM(Settings(model="claude-haiku-5-5"), client=FakeClient(messages=[unusable]))
+
+    with pytest.raises(error) as caught:
+        ask(llm)
+    assert caught.value.attempts == (
+        {
+            "model": "claude-haiku-5-5",
+            "input_tokens": 900,
+            "output_tokens": 12,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+        },
+    )
+    assert LLMError().attempts == ()
 
 
 def test_context_window_overflow_is_reported() -> None:

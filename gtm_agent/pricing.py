@@ -13,7 +13,7 @@ counted separately and priced separately.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -108,6 +108,12 @@ def attempt_record(attempt: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
     if cost is not None:
         entry[COST_KEY] = cost
     return model, entry
+
+
+def call_usage(attempts: Iterable[Mapping[str, Any]]) -> dict[str, int]:
+    """The usage of one model call, summed over its attempts: ``llm_calls: 1`` and the token counters."""
+    attempts = list(attempts)
+    return {"llm_calls": 1, **{key: sum(_count(attempt, key) for attempt in attempts) for key in _COUNTERS}}
 
 
 def merge_usage_by_model(

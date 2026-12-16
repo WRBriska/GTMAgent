@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from gtm_agent import MockProvider, build_graph, pricing, run_gtm_agent
-from gtm_agent.config import DEFAULT_MODEL
+from gtm_agent.config import DEFAULT_MODEL, DEFAULT_RESEARCH_MODEL
 from gtm_agent.llm import LLMResult
 from gtm_agent.pricing import PRICES, Cost, Price
 from gtm_agent.schemas import Qualification, ResearchBrief
@@ -25,9 +25,12 @@ def usage(fresh: int = 0, output: int = 0, read: int = 0, written: int = 0) -> d
 
 
 # ── One attempt ──────────────────────────────────────────────────────────────────────────────
-def test_the_default_model_has_a_price() -> None:
+def test_the_default_models_have_a_price() -> None:
     # Otherwise every report of a default run would say that it has no estimate.
-    assert DEFAULT_MODEL in PRICES
+    assert DEFAULT_MODEL in PRICES and DEFAULT_RESEARCH_MODEL in PRICES
+    # Research is routed to its own model to make a run cheaper.
+    assert PRICES[DEFAULT_RESEARCH_MODEL].input < PRICES[DEFAULT_MODEL].input
+    assert PRICES[DEFAULT_RESEARCH_MODEL].output < PRICES[DEFAULT_MODEL].output
 
 
 @pytest.mark.parametrize(
@@ -101,6 +104,20 @@ def test_an_attempt_on_an_unpriced_model_is_kept_without_a_cost() -> None:
     model, entry = pricing.attempt_record({"model": "my-model", **usage(fresh=1_000)})
     assert (model, "cost_usd" in entry, entry["input_tokens"]) == ("my-model", False, 1_000)
     assert pricing.attempt_record({})[0] == "unknown"
+
+
+def test_a_calls_usage_is_the_sum_of_its_attempts() -> None:
+    attempts = [
+        {"model": "claude-opus-5-5", **usage(fresh=1_000)},
+        {"model": "claude-opus-4-8", **usage(fresh=1_100, output=300, read=50)},
+    ]
+
+    assert pricing.call_usage(attempts) == {
+        "llm_calls": 1,
+        **usage(fresh=2_100, output=300, read=50),
+    }
+    # A call whose response reported nothing was still a call.
+    assert pricing.call_usage([]) == {"llm_calls": 1, **usage()}
 
 
 def test_usage_adds_up_model_by_model() -> None:
