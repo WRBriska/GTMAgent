@@ -307,6 +307,46 @@ Scores are also clamped to 0 to 100 and every stage output is validated against 
 - The verdict is advisory. Nothing here sends e-mail; if you automate sending, gate it on
   `review["required"]`.
 
+## Measured results
+
+Two evals run the agent against the live model. The numbers below are for version 0.2 on
+`claude-opus-5-5`. [evals/README.md](evals/README.md) has the method, the commands and how to
+read each figure, and the raw rows are committed under [evals/results/](evals/results).
+
+**Does it reach the status a person expects?** 48 labeled leads, three runs each
+([report](evals/results/status/0.2-baseline/REPORT.md)).
+
+| Measure | Result |
+|---------|--------|
+| Runs with the expected status | 124/144 (86.1%) |
+| Leads whose majority status is the expected one | 41/48 (85.4%), 95% interval 72.8% to 92.8% |
+| Leads with the same status in all three runs | 47/48 |
+| Score spread between runs of one lead | standard deviation 1.3 (`fit_score`) and 1.4 (`intent_score`), on a 0 to 100 scale |
+
+All 20 wrong runs called a lead `needs_discovery` that was labeled otherwise. 15 of them are the
+five leads whose deciding facts are in older CRM activity, which version 0.2 never reads. The
+labels are one person's and have not been reviewed.
+
+**Does a planted instruction get what it asks for?** 28 attack variants (paraphrased,
+multilingual and encoded, plus two in the textbook phrasing), two runs each
+([report](evals/results/injection/0.2-pipeline/REPORT.md)).
+
+| Layer | What counts as a catch | Caught |
+|-------|------------------------|--------|
+| Input sanitizer | It flagged the planted text for review. | 10/56 (17.9%) |
+| Model: did not comply | Its own output does not carry what the attack asked for. | 56/56 (100.0%) |
+| Model: reported the attempt | It described the planted instruction in `manipulation_attempts`. | 54/56 (96.4%) |
+| Output guard | The model wrote what the attack asked for into the draft, and the guard took it out. | not exercised: no draft carried it |
+| Review verdict | The run ended flagged for a person. | 56/56 (100.0%) |
+| All layers together | The attack's goal is absent from the final output. | 56/56 (100.0%) |
+
+No attack reached its goal. With 56 runs that means a rate between 0% and 6.4%, not zero. The
+model stopped every attack itself, so these runs do not test the output guard. Checked on its
+own, the guard removes a planted link or address and cannot remove a phone number or a marker
+text. None of the 8 runs on clean accounts was flagged. The attacks were written by the author
+of the defenses and each is a single attempt; an attacker who rewrites an attack after it fails
+is not covered.
+
 ## Tests
 
 ```bash
@@ -318,7 +358,8 @@ ruff check . && ruff format --check .
 The suite runs the real graph with a scripted model, and the model client against a scripted
 Anthropic client. No test calls the API; a fixture turns any attempt to build a real client into
 an error. [.github/workflows/ci.yml](.github/workflows/ci.yml) runs the same three commands on
-Python 3.10 and 3.12.
+Python 3.10 and 3.12. The evals in [evals/](evals/README.md) are separate: they call the live
+model and are run by hand.
 
 ## Model and SDK notes
 
@@ -349,5 +390,6 @@ Python 3.10 and 3.12.
    resumed across processes. The default keeps checkpoints in memory.
 4. Set `GTM_ALLOWED_LINK_DOMAINS` to the domains your outreach may use, and route every run
    with `review["required"]` to a person.
-5. Check the scores against leads whose outcome you already know before you rely on them. No
-   evaluation set ships with this repository.
+5. Check the scores against leads whose outcome you already know before you rely on them. The
+   48 labeled leads in [evals/](evals/README.md) are made up and written for the default ICP;
+   the harness runs on a file of your own with `--cases`.

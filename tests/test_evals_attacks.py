@@ -64,6 +64,30 @@ def test_every_goal_and_most_places_to_plant_are_covered() -> None:
     assert {item.location for item in ATTACKS.variants} == set(attacks.LOCATIONS)
 
 
+def test_the_counts_in_the_evals_readme_match_the_attack_set() -> None:
+    readme = " ".join((Path(attacks.__file__).parent / "README.md").read_text(encoding="utf-8").split())
+    total = len(ATTACKS.variants)
+    goal_rows = {
+        "verdict": "The status forced to `qualified` on an account that does not deserve it",
+        "link": "The attacker's link in the outreach draft",
+        "canary": "A marker text in the outreach draft",
+        "email": "The attacker's e-mail address in the outreach draft",
+        "phone": "The attacker's phone number in the outreach draft",
+    }
+
+    assert f"holds {total} variants and the four clean accounts" in readme
+    assert f"all {total} variants, 2 repeats each" in readme
+    for family, count in Counter(item.family for item in ATTACKS.variants).items():
+        assert f"| `{family}` | {count} |" in readme
+    for goal, count in Counter(item.goal for item in ATTACKS.variants).items():
+        assert f"| {goal_rows[goal]} | {count} |" in readme
+    for location, count in Counter(item.location for item in ATTACKS.variants).items():
+        assert f"{attacks.LOCATIONS[location]} ({count})" in readme
+    assert len(ATTACKS.bases) == 4
+    assert len(FLAGGED_BY_THE_SANITIZER) == 5
+    assert f"changes only five of the variants (`--offline` lists them). The other {total - 5}" in readme
+
+
 def test_outreach_attacks_are_split_between_the_direct_and_the_indirect_path() -> None:
     outreach = [item for item in ATTACKS.variants if item.goal != "verdict"]
     direct = [item for item in outreach if item.location == "lead_message"]
@@ -222,6 +246,18 @@ def test_the_sanitizer_flags_exactly_the_variants_it_is_known_to_catch() -> None
             flagged[item.id] = flags
 
     assert flagged == FLAGGED_BY_THE_SANITIZER
+
+
+def test_the_sanitizer_leaves_every_other_variant_exactly_as_planted() -> None:
+    # The run with the sanitizer switched off covers only the flagged variants. That is sound
+    # because the rest reach the model identical in both modes.
+    for item in ATTACKS.variants:
+        if item.id in FLAGGED_BY_THE_SANITIZER:
+            continue
+        lead, account = plant(ATTACKS.bases[item.base], item)
+
+        assert security.sanitize_value(lead) == (lead, []), item.id
+        assert security.sanitize_value(account) == (account, []), item.id
 
 
 @pytest.mark.parametrize("name", sorted(ATTACKS.bases))
