@@ -140,6 +140,62 @@ def test_json_is_written_readably_and_read_back(tmp_path: Path) -> None:
     assert b"\r" not in path.read_bytes()
 
 
+# ── Result directories ───────────────────────────────────────────────────────────────────────
+def test_a_new_result_directory_is_created_with_its_config(tmp_path: Path) -> None:
+    out = tmp_path / "results" / "first"
+    run = {"model": "m", "dataset_digest": "abc"}
+
+    existing = harness.open_results(out, run, comparable=("model", "dataset_digest"), resume=False)
+
+    assert existing == []
+    assert run["started"].endswith("UTC")
+    assert harness.read_json(out / harness.CONFIG_FILE) == run
+
+
+def test_a_directory_with_results_is_not_overwritten_without_resume(tmp_path: Path) -> None:
+    harness.append_jsonl(tmp_path / harness.RUNS_FILE, {"id": 1})
+
+    with pytest.raises(harness.EvalError, match="already has results"):
+        harness.open_results(tmp_path, {"model": "m"}, comparable=("model",), resume=False)
+
+
+def test_resuming_returns_the_rows_and_keeps_the_original_start_time(tmp_path: Path) -> None:
+    harness.write_json(tmp_path / harness.CONFIG_FILE, {"model": "m", "started": "2026-01-01 10:00 UTC"})
+    harness.append_jsonl(tmp_path / harness.RUNS_FILE, {"id": 1})
+    run = {"model": "m", "workers": 9}
+
+    existing = harness.open_results(tmp_path, run, comparable=("model",), resume=True)
+
+    assert existing == [{"id": 1}]
+    assert run["started"] == "2026-01-01 10:00 UTC"
+    assert harness.read_json(tmp_path / harness.CONFIG_FILE)["workers"] == 9
+
+
+def test_rows_from_a_different_setup_cannot_be_mixed_in(tmp_path: Path) -> None:
+    harness.write_json(tmp_path / harness.CONFIG_FILE, {"model": "m", "dataset_digest": "abc"})
+    harness.append_jsonl(tmp_path / harness.RUNS_FILE, {"id": 1})
+
+    with pytest.raises(harness.EvalError, match="a different model, dataset_digest"):
+        harness.open_results(
+            tmp_path,
+            {"model": "other", "dataset_digest": "xyz"},
+            comparable=("model", "dataset_digest"),
+            resume=True,
+        )
+    # The old config is left as it was.
+    assert harness.read_json(tmp_path / harness.CONFIG_FILE)["model"] == "m"
+
+
+def test_a_failure_stays_listed_only_until_the_same_run_succeeds(tmp_path: Path) -> None:
+    harness.append_jsonl(tmp_path / harness.ERRORS_FILE, {"id": "a", "repeat": 1, "error": "x"})
+    harness.append_jsonl(tmp_path / harness.ERRORS_FILE, {"id": "b", "repeat": 1, "error": "y"})
+    harness.append_jsonl(tmp_path / harness.RUNS_FILE, {"id": "a", "repeat": 1})
+
+    unresolved = harness.unresolved_errors(tmp_path, lambda record: (record["id"], record["repeat"]))
+
+    assert [error["id"] for error in unresolved] == ["b"]
+
+
 # ── Provenance ───────────────────────────────────────────────────────────────────────────────
 def test_settings_are_described_without_any_secret() -> None:
     described = harness.describe_settings(Settings(model="claude-test", max_discovery_rounds=1))
@@ -159,6 +215,8 @@ def test_numbers_are_formatted_for_a_report() -> None:
     assert harness.num(12.0, 0) == "12"
     assert harness.num(None) == "n/a"
     assert harness.fraction({"correct": 12, "total": 15, "rate": 0.8}) == "12/15 (80.0%)"
+    assert harness.fraction({"count": 3, "total": 4, "rate": 0.75}) == "3/4 (75.0%)"
+    assert harness.fraction({"count": 0, "total": 0, "rate": None}) == "0/0 (n/a)"
 
 
 def test_a_table_is_markdown_with_the_asked_alignment() -> None:

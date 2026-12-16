@@ -35,6 +35,11 @@ from gtm_agent.errors import GTMAgentError
 from . import harness, metrics
 from .dataset import LEADS_FILE, Case, DatasetError, dataset_digest, load_cases, provider_for, select
 from .harness import (
+    CONFIG_FILE,
+    ERRORS_FILE,
+    REPORT_FILE,
+    RUNS_FILE,
+    SUMMARY_FILE,
     EvalError,
     RowCallback,
     append_jsonl,
@@ -51,11 +56,6 @@ from .harness import (
 )
 
 RESULTS_DIR = Path(__file__).parent / "results" / "status"
-RUNS_FILE = "runs.jsonl"
-ERRORS_FILE = "errors.jsonl"
-CONFIG_FILE = "config.json"
-SUMMARY_FILE = "summary.json"
-REPORT_FILE = "REPORT.md"
 
 DEFAULT_REPEATS = 3
 DEFAULT_WORKERS = 6
@@ -371,14 +371,16 @@ def render_report(
     return "\n".join(lines) + "\n"
 
 
+def _run_key(record: dict[str, Any]) -> tuple[str, int]:
+    return record["case_id"], record["repeat"]
+
+
 def write_report(out_dir: Path) -> dict[str, Any]:
     """Recompute ``summary.json`` and ``REPORT.md`` from the rows on disk. Returns the summary."""
     rows = read_jsonl(out_dir / RUNS_FILE)
     if not rows:
         raise EvalError(f"{out_dir} has no scored runs.")
-    scored = {(row["case_id"], row["repeat"]) for row in rows}
-    # An error is superseded once the same run has succeeded on a later attempt.
-    errors = [e for e in read_jsonl(out_dir / ERRORS_FILE) if (e["case_id"], e["repeat"]) not in scored]
+    errors = harness.unresolved_errors(out_dir, _run_key)
     run = read_json(out_dir / CONFIG_FILE) if (out_dir / CONFIG_FILE).exists() else {}
     summary = metrics.summarize(rows)
     write_json(
@@ -459,25 +461,10 @@ def _run(args: argparse.Namespace) -> int:
     )
 
     out_dir = Path(args.out) / (args.name or harness.timestamp_name())
-    existing = read_jsonl(out_dir / RUNS_FILE)
-    if existing and not args.resume:
-        raise EvalError(f"{out_dir} already has results. Pass --resume to continue it, or another --name.")
-    if existing:
-        previous = read_json(out_dir / CONFIG_FILE)
-        changed = [key for key in _COMPARABLE if previous.get(key) != run.get(key)]
-        if changed:
-            raise EvalError(
-                f"{out_dir} was produced with a different {', '.join(changed)}; its rows cannot be mixed "
-                "with new ones. Use another --name."
-            )
-        run["started"] = previous.get("started")
-    else:
-        run["started"] = now()
-    out_dir.mkdir(parents=True, exist_ok=True)
-    write_json(out_dir / CONFIG_FILE, run)
+    existing = harness.open_results(out_dir, run, comparable=_COMPARABLE, resume=args.resume)
 
     graph = build_graph(settings=settings, provider=provider_for(cases), llm=_make_llm(settings))
-    skip = {(row["case_id"], row["repeat"]) for row in existing}
+    skip = {_run_key(row) for row in existing}
     total = len(cases) * args.repeats - len(skip)
     print(
         f"Status eval '{out_dir.name}': {len(cases)} lead(s) x {args.repeats} repeat(s) on {settings.model}"

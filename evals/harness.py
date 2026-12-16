@@ -14,7 +14,7 @@ import json
 import platform
 import subprocess
 import threading
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Hashable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version
@@ -32,6 +32,13 @@ from gtm_agent.errors import (
     LLMTruncatedError,
     describe_error,
 )
+
+# The files of one result directory.
+RUNS_FILE = "runs.jsonl"
+ERRORS_FILE = "errors.jsonl"
+CONFIG_FILE = "config.json"
+SUMMARY_FILE = "summary.json"
+REPORT_FILE = "REPORT.md"
 
 # More patient than the SDK's defaults: a set of parallel runs should ride out a rate limit
 # instead of losing the run.
@@ -167,6 +174,43 @@ def write_text(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
+def open_results(
+    out_dir: Path, run: dict[str, Any], *, comparable: Sequence[str], resume: bool
+) -> list[dict[str, Any]]:
+    """Get ``out_dir`` ready for the run described by ``run`` and return the rows it already holds.
+
+    A directory that has rows is continued only with ``resume``, and only if every key in
+    ``comparable`` matches what produced those rows: rows from two models or two datasets do not
+    add up to one result. Sets ``run["started"]`` and writes ``config.json``.
+    """
+    existing = read_jsonl(out_dir / RUNS_FILE)
+    if existing and not resume:
+        raise EvalError(f"{out_dir} already has results. Pass --resume to continue it, or another --name.")
+    if existing:
+        previous = read_json(out_dir / CONFIG_FILE)
+        changed = [key for key in comparable if previous.get(key) != run.get(key)]
+        if changed:
+            raise EvalError(
+                f"{out_dir} was produced with a different {', '.join(changed)}; its rows cannot be mixed "
+                "with new ones. Use another --name."
+            )
+        run["started"] = previous.get("started")
+    else:
+        run["started"] = now()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    write_json(out_dir / CONFIG_FILE, run)
+    return existing
+
+
+def unresolved_errors(out_dir: Path, key: Callable[[dict[str, Any]], Hashable]) -> list[dict[str, Any]]:
+    """The recorded failures that no later attempt has turned into a row.
+
+    ``key`` names the run a record belongs to, for rows and error records alike.
+    """
+    scored = {key(row) for row in read_jsonl(out_dir / RUNS_FILE)}
+    return [error for error in read_jsonl(out_dir / ERRORS_FILE) if key(error) not in scored]
+
+
 # ── Provenance ───────────────────────────────────────────────────────────────────────────────
 def git_commit() -> str | None:
     """The checked-out commit, with ``+changes`` when the tree is dirty; ``None`` outside git."""
@@ -238,8 +282,9 @@ def num(value: float | None, digits: int = 1) -> str:
 
 
 def fraction(tally: dict[str, Any]) -> str:
-    """``{"correct", "total", "rate"}`` as ``12/15 (80.0%)``."""
-    return f"{tally['correct']}/{tally['total']} ({pct(tally['rate'])})"
+    """``{"count", "total", "rate"}`` as ``12/15 (80.0%)``. The count may be named ``correct``."""
+    count = tally["count"] if "count" in tally else tally["correct"]
+    return f"{count}/{tally['total']} ({pct(tally['rate'])})"
 
 
 def table(header: Sequence[str], rows: Iterable[Sequence[Any]], align: str = "") -> list[str]:

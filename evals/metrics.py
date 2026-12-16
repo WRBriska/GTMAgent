@@ -190,7 +190,8 @@ def _mean_scores(rows: Sequence[Row]) -> dict[str, dict[str, Any]]:
     return result
 
 
-def _usage(rows: Sequence[Row]) -> dict[str, Any]:
+def usage_summary(rows: Sequence[Row]) -> dict[str, Any]:
+    """Model calls and tokens over ``rows``, in total and per run, and how long a run took."""
     totals = dict.fromkeys(_USAGE_KEYS, 0)
     for row in rows:
         for key in _USAGE_KEYS:
@@ -268,5 +269,5 @@ def summarize(rows: Sequence[Row]) -> dict[str, Any]:
             for lead in leads
             if lead.correct_runs < lead.runs
         ],
-        "usage": _usage(rows),
+        "usage": usage_summary(rows),
     }
