@@ -11,6 +11,8 @@ Environment variables (all optional):
   own default.
 - ``GTM_MAX_TOKENS``: output cap per call, thinking included. Default 16000.
 - ``GTM_MAX_DISCOVERY_ROUNDS``: bound on the discovery/qualify loop, 0 to 10. Default 2.
+- ``GTM_MAX_HUMAN_QUESTIONS``: how many questions a run may put to a person when it is allowed
+  to ask, 0 to 10. Default 2; 0 turns asking off.
 - ``GTM_ALLOWED_LINK_DOMAINS``: comma-separated domains the outreach draft may link to or
   e-mail. Default: none, so every link and address is removed for review.
 - ``GTM_REFUSAL_FALLBACK``: ``0`` disables the server-side refusal fallback. Default on.
@@ -43,8 +45,11 @@ DEFAULT_MODEL = "claude-opus-5-5"
 # Thinking counts toward max_tokens on models that think by default, so leave room for it.
 DEFAULT_MAX_TOKENS = 16_000
 DEFAULT_MAX_DISCOVERY_ROUNDS = 2
-# Each round costs up to two model calls, and the graph's step limit is sized for this bound.
+# A round is a conversation of up to gtm_agent.discovery.MAX_TURNS model calls, followed by a
+# requalification. The graph's step limit is sized for this bound.
 MAX_DISCOVERY_ROUNDS_LIMIT = 10
+DEFAULT_MAX_HUMAN_QUESTIONS = 2
+MAX_HUMAN_QUESTIONS_LIMIT = 10
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 
 NO_CREDENTIALS = (
@@ -64,6 +69,8 @@ class Settings:
     effort: str | None = None
     max_tokens: int = DEFAULT_MAX_TOKENS
     max_discovery_rounds: int = DEFAULT_MAX_DISCOVERY_ROUNDS
+    max_human_questions: int = DEFAULT_MAX_HUMAN_QUESTIONS
+    """Questions one run may put to a person, in a run that is allowed to ask. 0 turns asking off."""
     allowed_link_domains: tuple[str, ...] = ()
     refusal_fallback: bool = True
     icp: str | None = None
@@ -80,6 +87,11 @@ class Settings:
             raise ConfigError(
                 f"max_discovery_rounds must be between 0 and {MAX_DISCOVERY_ROUNDS_LIMIT}; "
                 f"got {self.max_discovery_rounds}."
+            )
+        if not 0 <= self.max_human_questions <= MAX_HUMAN_QUESTIONS_LIMIT:
+            raise ConfigError(
+                f"max_human_questions must be between 0 and {MAX_HUMAN_QUESTIONS_LIMIT}; "
+                f"got {self.max_human_questions}."
             )
         domains = tuple(
             dict.fromkeys(d for d in (normalize_domain(d) for d in self.allowed_link_domains) if d)
@@ -107,6 +119,8 @@ class Settings:
             values["max_tokens"] = _to_int("GTM_MAX_TOKENS", max_tokens)
         if (rounds := _get("GTM_MAX_DISCOVERY_ROUNDS")) is not None:
             values["max_discovery_rounds"] = _to_int("GTM_MAX_DISCOVERY_ROUNDS", rounds)
+        if (questions := _get("GTM_MAX_HUMAN_QUESTIONS")) is not None:
+            values["max_human_questions"] = _to_int("GTM_MAX_HUMAN_QUESTIONS", questions)
         if (domains := _get("GTM_ALLOWED_LINK_DOMAINS")) is not None:
             values["allowed_link_domains"] = tuple(part for part in domains.split(","))
         if (fallback := _get("GTM_REFUSAL_FALLBACK")) is not None:

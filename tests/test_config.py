@@ -29,6 +29,7 @@ def test_defaults() -> None:
     assert settings.effort is None
     assert settings.max_tokens == 16_000
     assert settings.max_discovery_rounds == 2
+    assert settings.max_human_questions == 2
     assert settings.allowed_link_domains == ()
     assert settings.refusal_fallback is True
     assert settings.icp is None
@@ -44,6 +45,7 @@ def test_from_env_reads_every_variable(tmp_path: Path) -> None:
             "GTM_EFFORT": "HIGH",
             "GTM_MAX_TOKENS": "8000",
             "GTM_MAX_DISCOVERY_ROUNDS": "0",
+            "GTM_MAX_HUMAN_QUESTIONS": "5",
             "GTM_ALLOWED_LINK_DOMAINS": "acme.com, https://www.Example.org/path ,, acme.com",
             "GTM_REFUSAL_FALLBACK": "off",
             "GTM_ICP_FILE": str(icp),
@@ -56,6 +58,7 @@ def test_from_env_reads_every_variable(tmp_path: Path) -> None:
         effort="high",
         max_tokens=8000,
         max_discovery_rounds=0,
+        max_human_questions=5,
         allowed_link_domains=("acme.com", "example.org"),
         refusal_fallback=False,
         icp="ICP: shipyards only.",
@@ -79,6 +82,9 @@ def test_from_env_reads_the_process_environment(monkeypatch: pytest.MonkeyPatch)
         ({"GTM_MAX_TOKENS": "0"}, "max_tokens must be a positive integer"),
         ({"GTM_MAX_DISCOVERY_ROUNDS": "-1"}, "max_discovery_rounds must be between 0 and 10"),
         ({"GTM_MAX_DISCOVERY_ROUNDS": "11"}, "max_discovery_rounds must be between 0 and 10"),
+        ({"GTM_MAX_HUMAN_QUESTIONS": "-1"}, "max_human_questions must be between 0 and 10"),
+        ({"GTM_MAX_HUMAN_QUESTIONS": "11"}, "max_human_questions must be between 0 and 10"),
+        ({"GTM_MAX_HUMAN_QUESTIONS": "two"}, "GTM_MAX_HUMAN_QUESTIONS must be an integer"),
         ({"GTM_REFUSAL_FALLBACK": "maybe"}, "GTM_REFUSAL_FALLBACK must be one of"),
         ({"GTM_ICP_FILE": "no/such/file.txt"}, "Could not read the ICP file"),
     ],

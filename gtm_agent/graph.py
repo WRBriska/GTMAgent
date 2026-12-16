@@ -11,7 +11,7 @@ Flow::
         needs_discovery, budget spent     → recommend
 
     after discovery
-        the model asked for lookups       → discovery_tools → discovery   (its next turn)
+        the model called tools            → discovery_tools → discovery   (its next turn)
         captured a new answer             → qualify      (re-evaluate with what was learned)
         nothing new                       → recommend
 
@@ -19,11 +19,16 @@ Flow::
 
 ``intake`` validates and sanitizes the lead and resets the run's channels. A discovery round
 is a conversation: ``discovery`` takes the model's turns and ``discovery_tools`` runs the
-lookups it asks for, at most :data:`gtm_agent.discovery.MAX_TURNS` turns a round. The
+tools it calls, at most :data:`gtm_agent.discovery.MAX_TURNS` turns a round. The
 discovery/qualify loop runs at most ``Settings.max_discovery_rounds`` times; after that the
 account goes to ``recommend`` with whatever is known. ``guard`` always runs last: it removes
 unapproved links and addresses from the draft and decides whether a person must review the
 run.
+
+One of discovery's tools puts a question to a person. ``discovery_tools`` then interrupts the
+run (:func:`langgraph.types.interrupt`), and the run continues from that step when it is
+resumed with the answer: at once if :func:`run_gtm_agent` was given an ``on_question``
+callback, or whenever :func:`resume_gtm_agent` is called with an ``answer``.
 """
 
 from __future__ import annotations
@@ -31,11 +36,11 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
-from langgraph.types import Overwrite
+from langgraph.types import Command, Overwrite
 
 from .config import Settings
 from .errors import GTMAgentError
@@ -55,6 +60,16 @@ NODE_NAMES = ("intake", "research", "qualify", "discovery", "discovery_tools", "
 
 UpdateCallback = Callable[[str, dict[str, Any]], None]
 """Called as ``on_update(node_name, update)`` each time a node finishes."""
+
+QuestionCallback = Callable[[dict[str, Any]], "str | None"]
+"""Called as ``on_question({"question": ..., "account": ...})`` when discovery asks a person.
+
+Returns the answer. ``None`` or an empty string means there is none, and discovery goes on
+with what is on file. The question was written by the model after it read account data, so it
+is cleaned and its links are defanged before the callback sees it.
+"""
+
+_INTERRUPT = "__interrupt__"
 
 
 def build_graph(
@@ -150,32 +165,61 @@ def _plain(update: Mapping[str, Any]) -> dict[str, Any]:
     return {key: (value.value if isinstance(value, Overwrite) else value) for key, value in update.items()}
 
 
+def _question(interrupts: Any) -> dict[str, Any] | None:
+    """The question in a run's pending interrupts, or ``None`` if it is not waiting for an answer.
+
+    A run stopped by ``stop_before`` has no interrupts of this kind, only a next node.
+    """
+    for item in interrupts or ():
+        value = getattr(item, "value", None)
+        return dict(value) if isinstance(value, Mapping) else {"question": str(value)}
+    return None
+
+
+def _reply(answer: Any) -> Command:
+    """The graph input that resumes a run waiting for an answer. ``None`` means there is none."""
+    return Command(resume={"answer": "" if answer is None else str(answer)})
+
+
 def _drive(
     graph: Any,
     graph_input: Any,
     config: dict[str, Any],
     on_update: UpdateCallback | None,
     stop_before: Sequence[str] = (),
+    on_question: QuestionCallback | None = None,
 ) -> GTMState:
-    """Run the graph until it ends or reaches a node in ``stop_before``, and return the state.
+    """Run the graph until it ends, reaches a node in ``stop_before`` or needs an answer nobody gives.
 
-    Each node's update is reported to ``on_update`` as it finishes.
+    Each node's update is reported to ``on_update`` as it finishes. When discovery asks a person
+    and there is an ``on_question`` callback, its answer resumes the run; without one the state
+    comes back with the question in ``pending_question``.
     """
-    final: Any = None
-    stream = graph.stream(
-        graph_input,
-        config,
-        stream_mode=["updates", "values"],
-        interrupt_before=list(stop_before) or None,
-    )
-    for mode, chunk in stream:
-        if mode == "values":
-            final = chunk
-        elif on_update is not None:
+    while True:
+        final: Any = None
+        waiting: dict[str, Any] | None = None
+        stream = graph.stream(
+            graph_input,
+            config,
+            stream_mode=["updates", "values"],
+            interrupt_before=list(stop_before) or None,
+        )
+        for mode, chunk in stream:
+            if mode == "values":
+                final = chunk
+                continue
             for node, update in chunk.items():
-                if isinstance(update, Mapping):
+                if node == _INTERRUPT:
+                    waiting = _question(update)
+                elif on_update is not None and isinstance(update, Mapping):
                     on_update(node, _plain(update))
-    return final if final is not None else graph.get_state(config).values
+        if waiting is None or on_question is None:
+            break
+        graph_input = _reply(on_question(waiting))
+
+    state = final if final is not None else graph.get_state(config).values
+    # A run that stopped to ask carries LangGraph's own interrupt record next to its channels.
+    return cast(GTMState, {key: value for key, value in state.items() if key != _INTERRUPT})
 
 
 def run_gtm_agent(
@@ -185,6 +229,8 @@ def run_gtm_agent(
     graph: Any | None = None,
     on_update: UpdateCallback | None = None,
     stop_before: Sequence[str] = (),
+    on_question: QuestionCallback | None = None,
+    ask_human: bool | None = None,
     settings: Settings | None = None,
     provider: AccountDataProvider | None = None,
     llm: StructuredLLM | None = None,
@@ -203,6 +249,15 @@ def run_gtm_agent(
             without paying for the outreach draft: the state comes back with its
             ``qualification`` and an empty ``recommendation`` and ``review``. With a
             ``thread_id``, :func:`resume_gtm_agent` runs the rest later.
+        on_question: Lets discovery ask a person. Called as ``on_question({"question": ...,
+            "account": ...})`` when it does, and the run goes on with the answer it returns
+            (``None`` or ``""`` for no answer). At most ``Settings.max_human_questions``
+            questions a run.
+        ask_human: Whether discovery may ask a person at all. Defaults to whether there is an
+            ``on_question``. ``True`` without one makes the run stop at its first question:
+            the state comes back with the question in ``pending_question``, and
+            ``resume_gtm_agent(thread_id, graph=graph, answer=...)`` continues it. That needs
+            a ``thread_id``.
         settings, provider, llm: Build a one-off graph with these, when ``graph`` is not given.
 
     Raises:
@@ -216,29 +271,68 @@ def run_gtm_agent(
         raise ValueError(
             f"stop_before names no such node: {', '.join(unknown)}. Nodes: {', '.join(NODE_NAMES)}."
         )
+    may_ask = on_question is not None if ask_human is None else bool(ask_human)
+    if may_ask and on_question is None and thread_id is None:
+        raise ValueError(
+            "ask_human=True without on_question stops the run at its first question, and a run "
+            "without a thread_id cannot be resumed with the answer. Pass a thread_id or an "
+            "on_question callback."
+        )
     # Anything that is not a mapping is passed through for intake to reject with a clear error.
-    graph_input = {"lead": dict(lead) if isinstance(lead, Mapping) else lead}
+    graph_input = {"lead": dict(lead) if isinstance(lead, Mapping) else lead, "ask_human": may_ask}
     if thread_id is not None:
-        return _drive(graph, graph_input, _config(thread_id), on_update, stop_before)
+        return _drive(graph, graph_input, _config(thread_id), on_update, stop_before, on_question)
 
     private_id = f"run-{uuid.uuid4().hex}"
     try:
-        return _drive(graph, graph_input, _config(private_id), on_update, stop_before)
+        return _drive(graph, graph_input, _config(private_id), on_update, stop_before, on_question)
     finally:
         forget_thread(graph, private_id)
 
 
-def resume_gtm_agent(thread_id: str, *, graph: Any, on_update: UpdateCallback | None = None) -> GTMState:
+def resume_gtm_agent(
+    thread_id: str,
+    *,
+    graph: Any,
+    on_update: UpdateCallback | None = None,
+    answer: str | None = None,
+    on_question: QuestionCallback | None = None,
+) -> GTMState:
     """Continue a run that stopped early, from where it stopped.
 
-    That is the node that failed, for a run that raised, or the node named in ``stop_before``.
-    Needs the same ``graph`` (or one built on the same durable checkpointer) and the
-    ``thread_id`` the run was started with. A run that already finished is returned as is.
+    That is the node that failed, for a run that raised; the node named in ``stop_before``; or
+    the question discovery put to a person. Needs the same ``graph`` (or one built on the same
+    durable checkpointer) and the ``thread_id`` the run was started with. A run that already
+    finished is returned as is.
+
+    Args:
+        answer: The answer to the question the run is waiting on (its ``pending_question``).
+            An empty string says there is no answer, and discovery goes on without one.
+        on_question: Answers the pending question when no ``answer`` is given, and any later
+            question of the run. Without it, a later question stops the run again.
+
+    Raises:
+        GTMAgentError: No run is saved under ``thread_id``; the run is waiting for an answer and
+            got none; or it got an answer it is not waiting for.
     """
     config = _config(thread_id)
     snapshot = graph.get_state(config)
     if not snapshot.values:
         raise GTMAgentError(f"No saved run for thread {thread_id!r}.")
-    if not snapshot.next:
-        return snapshot.values
-    return _drive(graph, None, config, on_update)
+
+    waiting = _question(getattr(snapshot, "interrupts", ()))
+    if waiting is None:
+        if answer is not None:
+            raise GTMAgentError(f"The run on thread {thread_id!r} is not waiting for an answer.")
+        if not snapshot.next:
+            return snapshot.values
+        return _drive(graph, None, config, on_update, on_question=on_question)
+
+    if answer is None:
+        if on_question is None:
+            raise GTMAgentError(
+                f"The run on thread {thread_id!r} is waiting for an answer to: {waiting.get('question')!r}. "
+                'Pass answer="..." (an empty string if there is none) or an on_question callback.'
+            )
+        answer = on_question(waiting)
+    return _drive(graph, _reply(answer), config, on_update, on_question=on_question)

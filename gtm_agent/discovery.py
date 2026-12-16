@@ -9,11 +9,17 @@ Every tool is bound to the account of the run. No call takes an account as an ar
 nothing the model reads can send it to another account's records. What a tool returns is
 untrusted data like everything else from a provider: it is sanitized by the toolkit and goes
 back to the model inside an ``<untrusted_data>`` fence.
+
+The third tool asks a person. It is offered only in a run whose caller can deliver an answer,
+and a run may use it a limited number of times. The question is the model's own text and the
+model has been reading untrusted data, so the question is cleaned and its links are defanged
+before anyone sees it. The answer is treated like every other tool result: sanitized, fenced,
+and read as evidence.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -23,6 +29,10 @@ from .tools import DEFAULT_HISTORY_ENTRIES, MAX_HISTORY_ENTRIES, Toolkit, ToolRe
 
 SEARCH_TRANSCRIPTS = "search_transcripts"
 GET_CRM_HISTORY = "get_crm_history"
+ASK_HUMAN = "ask_human"
+
+SOURCE_REP = "rep_answer"
+"""The fence label, and the source in security events, of what a person answered."""
 
 MAX_TURNS = 6
 """Model turns in one discovery round, the one that answers included.
@@ -35,6 +45,11 @@ TASK = "Close the open items below, then report what you captured and what is st
 
 _QUERY_WIDTH = 80
 _NAME_WIDTH = 40
+QUESTION_WIDTH = 300
+"""The longest question a person is shown."""
+MAX_ANSWER_LEN = 2000
+"""The most of a person's answer that is kept."""
+_LOGGED_QUESTION_WIDTH = 120
 
 # The order here is the order the tools are declared in, whatever order they are asked for in.
 TOOLS: dict[str, ToolSpec] = {
@@ -82,16 +97,46 @@ TOOLS: dict[str, ToolSpec] = {
             "additionalProperties": False,
         },
     ),
+    ASK_HUMAN: ToolSpec(
+        name=ASK_HUMAN,
+        description=(
+            "Put one question to the sales rep who owns this account and wait for the answer. "
+            "The rep knows things that were never written down: what was said off the record, "
+            "who really decides, whether money has been set aside. A person's time costs more "
+            "than a lookup, and a run may ask only a few questions, so call this only for an "
+            "open item that would change the verdict and that the records cannot settle; look "
+            "in the transcripts and the CRM history first when they are on offer. Ask one "
+            "specific question that can be answered in a sentence or two, with enough context "
+            "to answer it cold. The rep may give no answer."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "question": {
+                    "type": "string",
+                    "description": "The question, as you would put it to a colleague. No links.",
+                },
+            },
+            "required": ["question"],
+            "additionalProperties": False,
+        },
+    ),
 }
 
 
-def tools_on_offer(*, passages: int, history_entries: int) -> list[str]:
-    """The tools worth offering for an account: only those with something on file to return."""
+def tools_on_offer(*, passages: int, history_entries: int, ask_human: bool = False) -> list[str]:
+    """The tools worth offering for an account.
+
+    The lookups are offered only when there is something on file for them to return, and the
+    question to a person only in a run that can still deliver an answer.
+    """
     names = []
     if passages > 0:
         names.append(SEARCH_TRANSCRIPTS)
     if history_entries > 0:
         names.append(GET_CRM_HISTORY)
+    if ask_human:
+        names.append(ASK_HUMAN)
     return names
 
 
@@ -114,6 +159,8 @@ class ToolOutcome:
     is_error: bool = False
     result: ToolResult | None = None
     """The toolkit's result, for its sanitizer flags. ``None`` when nothing was looked up."""
+    exchange: dict[str, Any] | None = None
+    """For a question that was put to a person: ``{question, answer}``, ``answer`` ``None`` if none came."""
 
 
 def _shown(text: Any, width: int = _QUERY_WIDTH) -> str:
@@ -134,7 +181,7 @@ def run_tool(toolkit: Toolkit, identifier: str, call: ToolCall, offered: Iterabl
     an error the model can read and recover from. Provider failures are not caught here: they
     fail the node, and the run can be resumed once the provider is healthy.
     """
-    if call.name not in set(offered) or call.name not in TOOLS:
+    if call.name not in set(offered) or call.name not in (SEARCH_TRANSCRIPTS, GET_CRM_HISTORY):
         # The name is the model's own text here, so it is cleaned before it is logged or recorded.
         name = _shown(call.name, _NAME_WIDTH) or "(no name)"
         return _refused(
@@ -179,6 +226,69 @@ def run_tool(toolkit: Toolkit, identifier: str, call: ToolCall, offered: Iterabl
         lookup={"tool": call.name, "ok": True, "returned": returned, "on_file": on_file},
         result=result,
     )
+
+
+def question_of(call: ToolCall) -> str:
+    """The question in an ``ask_human`` call, made fit to show a person: clean, one line, no live links."""
+    return _shown(call.input.get("question") or "", QUESTION_WIDTH)
+
+
+def question_to_ask(
+    calls: Sequence[ToolCall], offered: Iterable[str], questions_left: int
+) -> ToolCall | None:
+    """The call whose question goes to a person after this turn, if any.
+
+    That is the first ``ask_human`` call with a question in it, as long as the tool is on offer
+    and the run may still ask. One turn puts at most one question to a person.
+    """
+    if ASK_HUMAN not in set(offered) or questions_left <= 0:
+        return None
+    return next((call for call in calls if call.name == ASK_HUMAN and question_of(call)), None)
+
+
+def asked(call: ToolCall, reply: Any) -> ToolOutcome:
+    """What came of a question that was put to a person.
+
+    ``reply`` is what the run was resumed with: the answer as text, or a mapping with an
+    ``answer``. No answer is an outcome, not an error: the model is told and goes on.
+    """
+    question = question_of(call)
+    logged = _shown(question, _LOGGED_QUESTION_WIDTH)
+    raw = reply.get("answer") if isinstance(reply, Mapping) else reply
+    answer, flags = security.sanitize_text(raw or "", max_len=MAX_ANSWER_LEN)
+    answer = answer.strip()
+    lookup = {"tool": ASK_HUMAN, "ok": True, "question": question, "answered": bool(answer)}
+    if not answer:
+        return ToolOutcome(
+            content="The rep gave no answer. Go on with what is on file.",
+            log=f'asked the rep "{logged}" and got no answer.',
+            lookup=lookup,
+            exchange={"question": question, "answer": None},
+        )
+    return ToolOutcome(
+        content=security.untrusted_block(SOURCE_REP, {"question": question, "answer": answer}),
+        log=f'asked the rep "{logged}" and got an answer.',
+        lookup=lookup,
+        result=ToolResult(source=SOURCE_REP, data=answer, flags=flags),
+        exchange={"question": question, "answer": answer},
+    )
+
+
+def unasked(call: ToolCall, questions_left: int) -> ToolOutcome:
+    """Why an ``ask_human`` call was not put to a person, as an error the model can read."""
+    if not question_of(call):
+        message = "The question was empty. Say what you need to know."
+        log = "tried to ask the rep an empty question."
+    elif questions_left <= 0:
+        message = "No more questions can be put to the rep in this run. Go on with what is on file."
+        log = "wanted to ask the rep another question, and this run has none left."
+    else:
+        message = (
+            "Only one question goes to the rep at a time, and another one from this turn was asked. "
+            "Ask this one in a later turn if you still need it."
+        )
+        log = "asked the rep two questions in one turn; only the first was put to them."
+    return ToolOutcome(content=message, log=log, lookup={"tool": ASK_HUMAN, "ok": False}, is_error=True)
 
 
 def result_block(call: ToolCall, outcome: ToolOutcome) -> dict[str, Any]:

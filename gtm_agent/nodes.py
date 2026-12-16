@@ -11,7 +11,8 @@ trustworthy than the notes.
 Discovery is the one stage where the model chooses what to read. It is a conversation: the
 ``discovery`` node takes the model's turns, and ``discovery_tools`` runs the lookups the model
 asked for in between. The conversation is kept in the state, so a run can stop and continue
-between any two steps of it.
+between any two steps of it. One of the tools asks a person: ``discovery_tools`` then
+interrupts the run, and the run goes on from there once it is resumed with the answer.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
-from langgraph.types import Overwrite
+from langgraph.types import Overwrite, interrupt
 from pydantic import BaseModel
 
 from . import discovery as lookups
@@ -37,6 +38,7 @@ _NOTHING_ON_FILE_SUMMARY = (
     "Nothing is on file for this account beyond its current CRM record: no call transcripts and "
     "no CRM history. None of the open items could be answered from existing evidence."
 )
+_NO_ACCOUNT_NAME = "this account"
 
 
 def _identifier(lead: Mapping[str, Any]) -> str:
@@ -212,6 +214,7 @@ class GTMNodes:
         notes.sanitized("lead input", flags)
         return {
             "lead": lead,
+            "ask_human": bool(state.get("ask_human")),
             "research": {},
             "qualification": {},
             "discovery": {},
@@ -220,11 +223,13 @@ class GTMNodes:
             "discovery_rounds": 0,
             "discovery_messages": [],
             "discovery_toolset": [],
+            "pending_question": "",
             "stage": "intake",
             # Overwrite bypasses the append/sum reducers, so a reused thread starts clean.
             "log": Overwrite(notes.log),
             "security_events": Overwrite(notes.events),
             "discovery_lookups": Overwrite([]),
+            "questions_asked": Overwrite([]),
             "usage": Overwrite({}),
         }
 
@@ -283,7 +288,8 @@ class GTMNodes:
         account, offers the tools that have something to return, and shows the model the open
         items. Each turn then either asks for lookups, which ``discovery_tools`` runs before
         the model's next turn, or reports what was captured, which ends the round. With nothing
-        on file there is nothing to look through, and the round ends without a model call.
+        on file and nobody to ask there is nothing to do, and the round ends without a model
+        call.
         """
         notes = _Notes("discovery", state.get("security_events", []))
         missing = list(state.get("qualification", {}).get("missing_info", []))
@@ -315,13 +321,23 @@ class GTMNodes:
         )
         messages.append(turn.message)
         if result is None:
+            # A question for a person is put in the state as well, so that a run which stops to
+            # wait for the answer says what it is waiting for.
+            ask = lookups.question_to_ask(turn.tool_calls, offered, self._questions_left(state))
             return {
                 "discovery_messages": messages,
                 "discovery_toolset": offered,
+                "pending_question": lookups.question_of(ask) if ask is not None else "",
                 "stage": "discovery",
                 **notes.update(),
             }
         return self._close_discovery(notes, rounds, prior, result)
+
+    def _questions_left(self, state: GTMState) -> int:
+        """How many more questions this run may put to a person. Zero in a run that may not ask."""
+        if not state.get("ask_human"):
+            return 0
+        return max(0, self.settings.max_human_questions - len(state.get("questions_asked") or []))
 
     def _open_discovery(
         self, notes: _Notes, state: GTMState, missing: list[Any], prior: list[dict[str, Any]]
@@ -339,7 +355,9 @@ class GTMNodes:
             "crm_history_entries": history.data["entries_on_file"],
         }
         offered = lookups.tools_on_offer(
-            passages=on_file["call_transcript_passages"], history_entries=on_file["crm_history_entries"]
+            passages=on_file["call_transcript_passages"],
+            history_entries=on_file["crm_history_entries"],
+            ask_human=self._questions_left(state) > 0,
         )
         opening = (
             lookups.TASK
@@ -384,29 +402,57 @@ class GTMNodes:
         }
 
     def discovery_tools(self, state: GTMState) -> dict[str, Any]:
-        """Run the lookups the model asked for in its last turn and hand it the results.
+        """Run the tool calls of the model's last turn and hand it the results.
 
         Every call gets a result, in one message, so the conversation stays well formed
         whatever the model asked for: a call that cannot be run comes back as an error it can
         read.
+
+        A question for a person interrupts the run here, before anything is looked up. When the
+        run is resumed with the answer this node starts over, the interrupt returns the answer,
+        and the lookups of the same turn run then, once.
         """
         notes = _Notes("discovery", state.get("security_events", []))
         messages = list(state.get("discovery_messages") or [])
         offered = list(state.get("discovery_toolset") or [])
-        ident = _identifier(state["lead"])
+        lead = state["lead"]
+        ident = _identifier(lead)
         rounds = state.get("discovery_rounds", 0) + 1
+        calls = tool_calls_in(messages[-1]) if messages else ()
+
+        left = self._questions_left(state)
+        ask = lookups.question_to_ask(calls, offered, left)
+        reply = None
+        if ask is not None:
+            account = lead.get("company") or lead.get("domain") or _NO_ACCOUNT_NAME
+            reply = interrupt({"question": lookups.question_of(ask), "account": str(account)})
 
         results: list[dict[str, Any]] = []
         records: list[dict[str, Any]] = []
-        for call in tool_calls_in(messages[-1]) if messages else ():
-            outcome = lookups.run_tool(self.toolkit, ident, call, offered)
+        exchanges: list[dict[str, Any]] = []
+        for call in calls:
+            if call is ask:
+                outcome = lookups.asked(call, reply)
+            elif call.name == lookups.ASK_HUMAN and lookups.ASK_HUMAN in offered:
+                # With one question asked in this turn, the run has one fewer left for the others.
+                outcome = lookups.unasked(call, left - (1 if ask is not None else 0))
+            else:
+                outcome = lookups.run_tool(self.toolkit, ident, call, offered)
             if outcome.result is not None:
                 notes.tool(outcome.result)
             notes.log.append(f"Discovery {outcome.log}")
             results.append(lookups.result_block(call, outcome))
             records.append({"round": rounds, **outcome.lookup})
+            if outcome.exchange is not None:
+                exchanges.append({"round": rounds, **outcome.exchange})
         messages.append({"role": "user", "content": results})
-        return {"discovery_messages": messages, "discovery_lookups": records, **notes.update()}
+        return {
+            "discovery_messages": messages,
+            "discovery_lookups": records,
+            "questions_asked": exchanges,
+            "pending_question": "",
+            **notes.update(),
+        }
 
     def recommend(self, state: GTMState) -> dict[str, Any]:
         """Produce the next best action and the outreach draft."""

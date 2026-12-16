@@ -70,7 +70,7 @@ def test_specs_come_in_declaration_order_whatever_order_they_are_asked_for_in() 
 def test_every_tool_schema_fits_strict_tool_use() -> None:
     # Strict tool use takes closed objects with every property required, and no size or range keywords.
     constraints = {"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "minLength", "maxLength"}
-    assert list(lookups.TOOLS) == BOTH
+    assert list(lookups.TOOLS) == [*BOTH, lookups.ASK_HUMAN]
     for name, spec in lookups.TOOLS.items():
         schema = spec.input_schema
         assert spec.name == name and len(spec.description) > 100  # says what it does and when to call it
@@ -84,7 +84,7 @@ def test_every_tool_schema_fits_strict_tool_use() -> None:
 def test_no_tool_takes_an_account_as_an_argument(toolkit: Toolkit) -> None:
     # Every call is bound to the account of the run, so nothing the model reads can point it at another.
     for spec in lookups.TOOLS.values():
-        assert set(spec.input_schema["properties"]) <= {"query", "limit"}
+        assert set(spec.input_schema["properties"]) <= {"query", "limit", "question"}
 
     asked = call(
         "search_transcripts", query="budget", identifier="Halcyon Freight", company="Halcyon Freight"

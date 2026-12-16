@@ -1,10 +1,10 @@
 """The graph state shared across all GTM nodes.
 
 LangGraph merges each node's returned dict into this state. Most channels are
-overwrite-on-write. ``log``, ``security_events`` and ``discovery_lookups`` append, and ``usage``
-sums, so every node can contribute without clobbering earlier entries. The ``intake`` node
-resets all of them at the start of a run, which is what makes a ``thread_id`` safe to reuse for
-another lead.
+overwrite-on-write. ``log``, ``security_events``, ``discovery_lookups`` and ``questions_asked``
+append, and ``usage`` sums, so every node can contribute without clobbering earlier entries.
+The ``intake`` node resets all of them at the start of a run, which is what makes a
+``thread_id`` safe to reuse for another lead.
 """
 
 from __future__ import annotations
@@ -36,6 +36,9 @@ class GTMState(TypedDict, total=False):
 
     Needs a ``company`` or a ``domain``. After ``intake`` this is the sanitized copy.
     """
+
+    ask_human: bool
+    """Whether discovery may put questions to a person in this run. Off unless the caller asked for it."""
 
     # ── Stage outputs ────────────────────────────────────────────────────────
     research: dict[str, Any]
@@ -71,6 +74,15 @@ class GTMState(TypedDict, total=False):
 
     discovery_lookups: Annotated[list[dict[str, Any]], operator.add]
     """Append-only record of the tool calls discovery made: ``{round, tool, ok, ...}``."""
+
+    pending_question: str
+    """The question a paused run is waiting for a person to answer. Empty when it is not waiting."""
+
+    questions_asked: Annotated[list[dict[str, Any]], operator.add]
+    """Append-only record of the questions put to a person: ``{round, question, answer}``.
+
+    ``answer`` is ``None`` when the person gave none.
+    """
 
     log: Annotated[list[str], operator.add]
     """Append-only narrative of what each node did. Lines starting ``[!]`` are security notices."""
