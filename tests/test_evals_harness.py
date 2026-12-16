@@ -223,6 +223,95 @@ def test_a_report_names_the_research_model_when_it_is_another_one() -> None:
     )
 
 
+def test_a_row_records_what_the_run_cost() -> None:
+    state = {
+        "usage_by_model": {
+            "claude-opus-5-5": {"llm_calls": 2, "input_tokens": 4000, "cost_usd": 0.05},
+            "claude-haiku-5-5": {"llm_calls": 1, "input_tokens": 3000, "cost_usd": 0.001},
+        }
+    }
+    fields = harness.run_cost(state)
+
+    assert fields["usage_by_model"] == state["usage_by_model"]
+    assert fields["usage_by_model"] is not state["usage_by_model"]
+    assert fields["cost_usd"] == pytest.approx(0.051)
+    # No price on file is not the same as free.
+    assert harness.run_cost({"usage_by_model": {"my-model": {"llm_calls": 1}}})["cost_usd"] is None
+    assert harness.run_cost({}) == {"usage_by_model": {}, "cost_usd": None}
+
+
+def test_the_cost_section_of_a_report() -> None:
+    cost = {
+        "total_usd": 1.25,
+        "per_run_usd": {"runs": 10, "mean": 0.125, "median": 0.11, "min": 0.04, "max": 0.31},
+        "by_model": {
+            "claude-haiku-5-5": {
+                "llm_calls": 10,
+                "input_tokens": 30000,
+                "output_tokens": 9000,
+                "cost_usd": 0.05,
+            },
+            "claude-opus-5-5": {
+                "llm_calls": 25,
+                "input_tokens": 120000,
+                "cache_read_input_tokens": 40000,
+                "output_tokens": 30000,
+                "cost_usd": 1.2,
+            },
+        },
+        "unpriced_models": [],
+        "by": {
+            "status": {
+                "qualified": {"runs": 6, "mean": 0.15, "median": 0.15, "min": 0.1, "max": 0.31},
+                "disqualified": {"runs": 4, "mean": 0.0875, "median": 0.09, "min": 0.04, "max": 0.12},
+            },
+            "category": {"clear": {"runs": 10, "mean": 0.125, "median": 0.11, "min": 0.04, "max": 0.31}},
+        },
+    }
+    lines = harness.cost_lines(
+        cost,
+        {"prices_as_of": "2026-11-03"},
+        scope="Each run is a whole run.",
+        breakdowns=(("status", "Runs that ended as"), ("category", "Category")),
+    )
+    text = "\n".join(lines)
+
+    assert lines[:3] == ["", "## Cost", ""]
+    assert "list prices as of 2026-11-03" in text and text.count("Each run is a whole run.") == 1
+    assert "| 10 | $1.25 | $0.1250 | $0.1100 | $0.0400 | $0.3100 |" in text
+    # The model that cost the most comes first.
+    assert text.index("`claude-opus-5-5`") < text.index("`claude-haiku-5-5`")
+    assert "| `claude-opus-5-5` | 25 | 120,000 | 40,000 | 0 | 30,000 | $1.20 | 96.0% |" in text
+    assert "| `claude-haiku-5-5` | 10 | 30,000 | 0 | 0 | 9,000 | $0.0500 | 4.0% |" in text
+    assert "| `qualified` | 6 | $0.1500 | $0.1000 | $0.3100 |" in text
+    # A breakdown with one group says nothing the totals do not.
+    assert "| Category |" not in text
+
+
+def test_the_cost_section_says_when_it_has_no_estimate() -> None:
+    assert harness.cost_lines(None, {}, scope="") == []
+
+    unpriced = {
+        "total_usd": 0.0,
+        "per_run_usd": {"runs": 2, "mean": 0.0, "median": 0.0, "min": 0.0, "max": 0.0},
+        "by_model": {"my-model": {"llm_calls": 4, "input_tokens": 900}},
+        "unpriced_models": ["my-model"],
+        "by": {},
+    }
+    assert harness.cost_lines(unpriced, {}, scope="")[-1] == (
+        "Not estimated: no list price on file for `my-model`."
+    )
+
+    mixed = {
+        **unpriced,
+        "total_usd": 0.5,
+        "by_model": {**unpriced["by_model"], "claude-opus-5-5": {"cost_usd": 0.5}},
+    }
+    text = "\n".join(harness.cost_lines(mixed, {}, scope=""))
+    assert "| `my-model` | 4 | 900 | 0 | 0 | 0 | no price on file | n/a |" in text
+    assert "Not counted: calls to `my-model`, which has no list price on file." in text
+
+
 def test_the_live_clients_of_an_eval_share_one_http_client(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(harness.config, "has_credentials", lambda: True)
     built: list[dict[str, Any]] = []

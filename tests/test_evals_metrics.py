@@ -219,3 +219,60 @@ def test_usage_is_totalled_and_averaged_per_run() -> None:
     assert usage["total"]["input_tokens"] == 27000
     assert usage["per_run"]["output_tokens"] == 500
     assert usage["seconds"] == {"mean": 10.0, "median": 10.0, "max": 10.0}
+
+
+# ── Cost ─────────────────────────────────────────────────────────────────────────────────────
+def spent(**by_model: tuple[int, float]) -> dict[str, dict[str, Any]]:
+    """Per-model usage as a row records it: ``model=(calls, cost in dollars)``."""
+    return {
+        model.replace("_", "-"): {"llm_calls": calls, "input_tokens": 1000 * calls, "cost_usd": cost}
+        for model, (calls, cost) in by_model.items()
+    }
+
+
+def test_results_from_before_runs_were_priced_have_no_cost() -> None:
+    assert metrics.cost_summary(ROWS) is None
+    assert metrics.summarize(ROWS)["cost"] is None
+
+
+def test_cost_is_added_up_from_what_each_run_recorded() -> None:
+    rows = [
+        row("a", 1, "qualified", "qualified", usage_by_model=spent(opus=(2, 0.04), haiku=(1, 0.001))),
+        row("a", 2, "qualified", "qualified", usage_by_model=spent(opus=(2, 0.06), haiku=(1, 0.001))),
+        row("b", 1, "disqualified", "disqualified", usage_by_model=spent(opus=(1, 0.02), haiku=(1, 0.002))),
+    ]
+    cost = metrics.cost_summary(rows, by=("status",))
+
+    assert cost is not None
+    assert cost["total_usd"] == pytest.approx(0.124)
+    assert cost["per_run_usd"] == {
+        "runs": 3,
+        "mean": pytest.approx(0.124 / 3),
+        "median": pytest.approx(0.041),
+        "min": pytest.approx(0.022),
+        "max": pytest.approx(0.061),
+    }
+    assert cost["by_model"] == {
+        "opus": {"llm_calls": 5, "input_tokens": 5000, "cost_usd": pytest.approx(0.12)},
+        "haiku": {"llm_calls": 3, "input_tokens": 3000, "cost_usd": pytest.approx(0.004)},
+    }
+    assert cost["unpriced_models"] == []
+    assert {status: spread["runs"] for status, spread in cost["by"]["status"].items()} == {
+        "qualified": 2,
+        "disqualified": 1,
+    }
+    assert cost["by"]["status"]["qualified"]["mean"] == pytest.approx(0.051)
+
+
+def test_a_model_without_a_price_is_named_and_counts_for_nothing() -> None:
+    unpriced = {"my-model": {"llm_calls": 2, "input_tokens": 500}}
+    rows = [
+        row("a", 1, "qualified", "qualified", usage_by_model={**spent(opus=(1, 0.03)), **unpriced}),
+        row("a", 2, "qualified", "qualified"),  # an older row, with no usage by model
+    ]
+    cost = metrics.cost_summary(rows)
+
+    assert cost is not None
+    assert (cost["total_usd"], cost["unpriced_models"]) == (pytest.approx(0.03), ["my-model"])
+    assert cost["per_run_usd"]["runs"] == 1  # only the run that recorded what it used
+    assert cost["by"] == {}

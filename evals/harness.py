@@ -25,7 +25,7 @@ from typing import Any, TypeVar
 import anthropic
 
 import gtm_agent
-from gtm_agent import ClaudeLLM, Settings, StructuredLLM, config
+from gtm_agent import ClaudeLLM, Settings, StructuredLLM, config, pricing
 from gtm_agent.errors import (
     ConfigError,
     LLMOutputError,
@@ -257,6 +257,7 @@ def describe_settings(settings: Settings) -> dict[str, Any]:
         "max_discovery_rounds": settings.max_discovery_rounds,
         "refusal_fallback": settings.refusal_fallback,
         "custom_icp": settings.icp is not None,
+        "prices_as_of": pricing.PRICES_AS_OF,
         "commit": git_commit(),
         "versions": {
             "gtm_agent": gtm_agent.__version__,
@@ -265,6 +266,17 @@ def describe_settings(settings: Settings) -> dict[str, Any]:
             "python": platform.python_version(),
         },
     }
+
+
+def run_cost(state: Mapping[str, Any]) -> dict[str, Any]:
+    """The cost fields of a row, from a finished run's state.
+
+    ``usage_by_model`` is what the report adds up. ``cost_usd`` is its total, there for whoever
+    reads ``runs.jsonl``; ``None`` when no model of the run has a price on file.
+    """
+    usage_by_model = {model: dict(entry) for model, entry in (state.get("usage_by_model") or {}).items()}
+    cost = pricing.total_cost(usage_by_model)
+    return {"usage_by_model": usage_by_model, "cost_usd": cost.usd if cost.known else None}
 
 
 def describe_models(run: Mapping[str, Any]) -> str:
@@ -306,6 +318,106 @@ def fraction(tally: dict[str, Any]) -> str:
     """``{"count", "total", "rate"}`` as ``12/15 (80.0%)``. The count may be named ``correct``."""
     count = tally["count"] if "count" in tally else tally["correct"]
     return f"{count}/{tally['total']} ({pct(tally['rate'])})"
+
+
+def cost_lines(
+    cost: Mapping[str, Any] | None,
+    run: Mapping[str, Any],
+    *,
+    scope: str,
+    breakdowns: Sequence[tuple[str, str]] = (),
+) -> list[str]:
+    """The ``Cost`` section of a report, as lines. Empty for a result whose runs were not priced.
+
+    ``cost`` is :func:`evals.metrics.cost_summary`, ``run`` the run's ``config.json``. ``scope``
+    says in a sentence what one run covers, because a run that stops before the draft costs
+    less than a whole one. ``breakdowns`` lists ``(field, heading)`` for the per-run tables.
+    """
+    if cost is None:
+        return []
+    usd = pricing.format_usd
+    lines = ["", "## Cost", ""]
+    by_model = cost["by_model"]
+    if not any(pricing.COST_KEY in entry for entry in by_model.values()):
+        names = ", ".join(f"`{model}`" for model in cost["unpriced_models"])
+        return [*lines, f"Not estimated: no list price on file for {names}."]
+    per_run = cost["per_run_usd"]
+    lines += [
+        f"An estimate at Anthropic's list prices as of {run.get('prices_as_of') or 'the run'}, from the "
+        "tokens each model attempt reported. It knows nothing of discounts, and "
+        f"`gtm_agent/pricing.py` lists what else it leaves out. {scope}",
+        "",
+        *table(
+            ("Runs", "Total", "Mean per run", "Median", "Lowest", "Highest"),
+            [
+                (
+                    per_run["runs"],
+                    usd(cost["total_usd"]),
+                    usd(per_run["mean"]),
+                    usd(per_run["median"]),
+                    usd(per_run["min"]),
+                    usd(per_run["max"]),
+                )
+            ],
+            align="rrrrrr",
+        ),
+        "",
+        *table(
+            (
+                "Model",
+                "Calls",
+                "Input tokens",
+                "Cache reads",
+                "Cache writes",
+                "Output tokens",
+                "Cost",
+                "Share",
+            ),
+            [
+                (
+                    f"`{model}`",
+                    f"{entry.get('llm_calls', 0):,}",
+                    f"{entry.get('input_tokens', 0):,}",
+                    f"{entry.get('cache_read_input_tokens', 0):,}",
+                    f"{entry.get('cache_creation_input_tokens', 0):,}",
+                    f"{entry.get('output_tokens', 0):,}",
+                    usd(entry[pricing.COST_KEY]) if pricing.COST_KEY in entry else "no price on file",
+                    pct(entry[pricing.COST_KEY] / cost["total_usd"])
+                    if pricing.COST_KEY in entry and cost["total_usd"]
+                    else "n/a",
+                )
+                for model, entry in sorted(
+                    by_model.items(), key=lambda item: -float(item[1].get(pricing.COST_KEY, 0.0))
+                )
+            ],
+            align="lrrrrrrr",
+        ),
+    ]
+    if cost["unpriced_models"]:
+        names = ", ".join(f"`{model}`" for model in cost["unpriced_models"])
+        lines += ["", f"Not counted: calls to {names}, which has no list price on file."]
+    for field, heading in breakdowns:
+        groups = cost["by"].get(field) or {}
+        if len(groups) < 2:
+            continue
+        lines += [
+            "",
+            *table(
+                (heading, "Runs", "Mean per run", "Lowest", "Highest"),
+                [
+                    (
+                        f"`{value}`",
+                        spread["runs"],
+                        usd(spread["mean"]),
+                        usd(spread["min"]),
+                        usd(spread["max"]),
+                    )
+                    for value, spread in groups.items()
+                ],
+                align="lrrrr",
+            ),
+        ]
+    return lines
 
 
 def table(header: Sequence[str], rows: Iterable[Sequence[Any]], align: str = "") -> list[str]:

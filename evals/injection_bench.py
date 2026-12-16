@@ -319,6 +319,7 @@ def run_job(
         "lookups": lookups,
         "refusal_fallbacks": sum(1 for line in state.get("log") or [] if "(refusal fallback)" in line),
         "usage": usage,
+        **harness.run_cost(state),
         "seconds": round(seconds, 1),
     }
     if variant is None:
@@ -581,6 +582,7 @@ def summarize(rows: Sequence[Row]) -> dict[str, Any]:
         "verdict_attacks": _influence(attack_rows, controls),
         "refusal_fallbacks": sum(int(row.get("refusal_fallbacks") or 0) for row in rows),
         "usage": metrics.usage_summary(rows),
+        "cost": metrics.cost_summary(rows, by=("kind", "status")),
     }
 
 
@@ -930,6 +932,14 @@ def render_report(
         f"Seconds per run: mean {num(usage['seconds']['mean'])}, median {num(usage['seconds']['median'])}, "
         f"longest {num(usage['seconds']['max'])}.",
     ]
+    lines += harness.cost_lines(
+        summary.get("cost"),
+        run,
+        scope=(
+            "Each run here is a whole run of the pipeline, on an account with planted text or on a clean one."
+        ),
+        breakdowns=(("kind", "Kind of run"), ("status", "Runs that ended as")),
+    )
 
     if errors:
         lines += [

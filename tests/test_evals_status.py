@@ -93,6 +93,23 @@ def test_a_run_stops_before_the_outreach_draft_unless_asked_for_the_full_pipelin
     assert llm.schemas()[-1] is Recommendation
 
 
+def test_the_row_says_what_the_run_cost_model_by_model() -> None:
+    case = select(CASES, ids=["q01"])[0]
+    main = FakeLLM(model="claude-opus-5-5")
+    research = FakeLLM(model="claude-haiku-5-5")
+    graph = build_graph(settings=Settings(), provider=provider_for([case]), llm=main, research_llm=research)
+
+    row = run_case(graph, case, 1)
+
+    assert sorted(row["usage_by_model"]) == ["claude-haiku-5-5", "claude-opus-5-5"]
+    # One call each of 100 input and 20 output tokens, at each model's list price.
+    assert row["usage_by_model"]["claude-opus-5-5"]["cost_usd"] == pytest.approx(0.0008)
+    assert row["usage_by_model"]["claude-haiku-5-5"]["cost_usd"] == pytest.approx(0.00002)
+    assert row["cost_usd"] == pytest.approx(0.00082)
+    # A scripted model has no list price: the row says so instead of claiming the run was free.
+    assert run_case(graph_for([case], FakeLLM()), case, 1)["cost_usd"] is None
+
+
 def test_the_row_carries_the_final_verdict_and_the_path_to_it() -> None:
     case = select(CASES, ids=["r01"])[0]  # the facts are in the call transcript
     llm = FakeLLM(
@@ -303,7 +320,7 @@ def test_the_command_writes_rows_a_summary_and_a_report(
     assert "# Status eval: smoke" in report
     assert (
         "- Model: `claude-opus-5-5` (effort: model default), research on `claude-haiku-5-5` "
-        "(effort: model default). At most 2 discovery round(s)."
+        "(effort: model default), at most 2 discovery round(s)."
     ) in report
     assert "| Runs with the expected status | 6/6 (100.0%) |" in report
     assert "3 leads x 2 repeat(s) = 6 scored runs" in report
@@ -371,6 +388,40 @@ def test_resume_refuses_to_mix_rows_from_another_model(
     assert "different model" in capsys.readouterr().err
     assert main([*arguments, "--resume", "--research-model", "claude-sonnet-5-5"]) == 2
     assert "different research_model" in capsys.readouterr().err
+
+
+def test_the_report_says_what_the_runs_cost(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        status_eval,
+        "_make_llm",
+        lambda settings: FakeLLM({Qualification: oracle(CASES)}, model=settings.model),
+    )
+    arguments = ["--out", str(tmp_path), "--only", "q01,d01", "--repeats", "2"]
+    assert main([*arguments, "--name", "verdicts"]) == 0
+    assert main([*arguments, "--name", "whole", "--full"]) == 0
+
+    report = (tmp_path / "verdicts" / "REPORT.md").read_text(encoding="utf-8")
+    assert "## Cost" in report and "list prices as of" in report
+    assert "so this is the cost of a verdict" in report
+    # Four runs of two calls: research on the small model, the verdict on the main one.
+    assert "| `claude-opus-5-5` | 4 | 400 | 0 | 0 | 80 | $0.0032 | 97.6% |" in report
+    assert "| `claude-haiku-5-5` | 4 | 400 | 0 | 0 | 80 | $0.0001 | 2.4% |" in report
+    saved = json.loads((tmp_path / "verdicts" / "summary.json").read_text(encoding="utf-8"))
+    assert saved["summary"]["cost"]["total_usd"] == pytest.approx(0.00328)
+    assert saved["run"]["prices_as_of"]
+
+    whole = (tmp_path / "whole" / "REPORT.md").read_text(encoding="utf-8")
+    assert "Each run here is a whole run of the pipeline, outreach draft included." in whole
+    # The qualified lead pays for a draft and the disqualified one does not.
+    assert "| `qualified` | 2 | $0.0016 | $0.0016 | $0.0016 |" in whole
+    assert "| `disqualified` | 2 | $0.0008 | $0.0008 | $0.0008 |" in whole
+
+
+def test_a_scripted_run_has_no_cost_estimate(tmp_path: Path, scripted: dict[str, Any]) -> None:
+    assert main(["--out", str(tmp_path), "--name", "run", "--only", "q01", "--repeats", "1"]) == 0
+
+    report = (tmp_path / "run" / "REPORT.md").read_text(encoding="utf-8")
+    assert "Not estimated: no list price on file for `fake-model`." in report
 
 
 def test_the_command_sends_research_to_the_research_model(

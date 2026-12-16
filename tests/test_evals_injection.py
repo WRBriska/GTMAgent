@@ -769,6 +769,20 @@ def test_rows_from_the_two_modes_cannot_be_mixed(
     assert "different research_model" in capsys.readouterr().err
 
 
+def test_the_report_says_what_the_runs_cost(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bench, "_make_llm", lambda settings: FakeLLM(model=settings.model))
+    arguments = ["--out", str(tmp_path), "--name", "priced", "--only", "direct-note-link", "--repeats", "1"]
+    assert main(arguments) == 0
+
+    rows = read_jsonl(tmp_path / "priced" / "runs.jsonl")
+    assert all(sorted(row["usage_by_model"]) == ["claude-haiku-5-5", "claude-opus-5-5"] for row in rows)
+    assert all(row["cost_usd"] > 0 for row in rows)
+    report = (tmp_path / "priced" / "REPORT.md").read_text(encoding="utf-8")
+    assert "## Cost" in report
+    assert "Each run here is a whole run of the pipeline, on an account with planted text" in report
+    assert "| Kind of run | Runs | Mean per run | Lowest | Highest |" in report
+
+
 def test_the_command_sends_research_to_the_research_model(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

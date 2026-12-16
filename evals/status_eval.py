@@ -115,6 +115,7 @@ def run_case(graph: Any, case: Case, repeat: int, *, full: bool = False) -> dict
         "missing_info": final.get("missing_info", []),
         "security_events": len(state.get("security_events") or []),
         "usage": usage,
+        **harness.run_cost(state),
         "seconds": round(seconds, 1),
     }
 
@@ -185,7 +186,7 @@ def render_report(
     lines = [
         f"# Status eval: {name}",
         "",
-        f"- Model: {harness.describe_models(run)}. At most {run.get('max_discovery_rounds')} "
+        f"- Model: {harness.describe_models(run)}, at most {run.get('max_discovery_rounds')} "
         "discovery round(s).",
         f"- Runs: {summary['leads']} leads x {summary['repeats']} repeat(s) = {summary['runs']} scored runs; "
         f"each run {mode}.",
@@ -397,6 +398,21 @@ def render_report(
         f"Seconds per run: mean {num(usage['seconds']['mean'])}, median {num(usage['seconds']['median'])}, "
         f"longest {num(usage['seconds']['max'])}.",
     ]
+    lines += harness.cost_lines(
+        summary.get("cost"),
+        run,
+        scope=(
+            "Each run here is a whole run of the pipeline, outreach draft included."
+            if run.get("mode") == "full"
+            else "Each run here stopped before the outreach draft, so this is the cost of a verdict: "
+            "a whole run also pays for the draft, unless the lead is disqualified."
+        ),
+        breakdowns=(
+            ("status", "Runs that ended as"),
+            ("discovery_rounds", "Discovery rounds"),
+            ("category", "Category"),
+        ),
+    )
 
     if errors:
         lines += [

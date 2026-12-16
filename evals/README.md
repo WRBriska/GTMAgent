@@ -18,6 +18,8 @@ python -m evals.status_eval --report evals/results/status/baseline   # rebuild t
 Each run goes through the real pipeline with the labeled leads' account records behind the
 [`AccountDataProvider`](../gtm_agent/tools.py) seam. By default a run stops before the outreach
 draft: that step cannot change the verdict and roughly doubles the cost. `--full` runs it too.
+Both evals take `--model` and `--research-model`, which override `GTM_MODEL` and
+`GTM_RESEARCH_MODEL`.
 
 A result directory under [`results/status/`](results/status) holds:
 
@@ -25,9 +27,9 @@ A result directory under [`results/status/`](results/status) holds:
 | --- | --- |
 | `REPORT.md` | The numbers, for reading. |
 | `summary.json` | The same numbers, for tools. |
-| `runs.jsonl` | One row per run: status, scores, the verdict after each discovery round, the agent's rationale, token usage, seconds. Written as each run finishes. |
+| `runs.jsonl` | One row per run: status, scores, the verdict after each discovery round, the agent's rationale, token usage and cost by model, seconds. Written as each run finishes. |
 | `errors.jsonl` | Runs that failed before a verdict (refusal, truncation, API error). They are not scored as wrong answers, and `--resume` runs them again. |
-| `config.json` | Model, settings, dataset fingerprint, commit and package versions. `--resume` refuses to add rows produced under a different model, mode or dataset. |
+| `config.json` | The two models, settings, dataset fingerprint, commit and package versions. `--resume` refuses to add rows produced under a different model, research model, mode or dataset. |
 
 What the report measures:
 
@@ -39,6 +41,11 @@ What the report measures:
 - **Status stability**: the share of leads that got the same status in every repeat.
 - **Score variance**: the standard deviation and the range of `fit_score` and `intent_score`
   across each lead's repeats.
+- **Cost**: what the runs cost at Anthropic's list prices, in total, per run, model by model,
+  and by how a run ended. Each run is priced when it finishes, from the tokens every model
+  attempt reported ([`gtm_agent/pricing.py`](../gtm_agent/pricing.py)); the report adds those
+  figures up. Results from before version 0.3 recorded no usage by model and have no cost
+  section.
 
 Everything in the report is recomputed from `runs.jsonl` by [`metrics.py`](metrics.py). The
 harness itself is tested offline: a scripted model that always gives the labeled status has to

@@ -1,9 +1,9 @@
 """Status-eval metrics, computed from the per-run rows and nothing else.
 
 A row is one scored run of one lead: ``case_id``, ``repeat``, ``category``, ``expected``,
-``status``, ``fit_score``, ``intent_score``, plus ``usage`` and ``seconds``. Everything the
-report shows is recomputed from the rows by :func:`summarize`, so a reader can check any number
-against ``runs.jsonl``.
+``status``, ``fit_score``, ``intent_score``, plus ``usage``, ``usage_by_model`` and ``seconds``.
+Everything the report shows is recomputed from the rows by :func:`summarize`, so a reader can
+check any number against ``runs.jsonl``.
 
 Three questions, three kinds of number:
 
@@ -22,6 +22,8 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
+
+from gtm_agent import pricing
 
 STATUSES = ("qualified", "needs_discovery", "disqualified")
 SCORES = ("fit_score", "intent_score")
@@ -209,6 +211,48 @@ def usage_summary(rows: Sequence[Row]) -> dict[str, Any]:
     }
 
 
+def _cost_spread(rows: Sequence[Row]) -> dict[str, Any]:
+    costs = [pricing.total_cost(row.get("usage_by_model")).usd for row in rows]
+    return {
+        "runs": len(costs),
+        "mean": statistics.fmean(costs),
+        "median": statistics.median(costs),
+        "min": min(costs),
+        "max": max(costs),
+    }
+
+
+def cost_summary(rows: Sequence[Row], by: Sequence[str] = ()) -> dict[str, Any] | None:
+    """What the runs cost in US dollars at list prices: in total, per run and model by model.
+
+    ``None`` when no row records its usage by model, which is every result from before runs
+    were priced. Each row was priced when it ran, from the tokens each model attempt reported;
+    this adds those figures up and prices nothing again. ``by`` names row fields to break the
+    cost per run down by. A model with no price on file is listed in ``unpriced_models`` and
+    its calls count for nothing.
+    """
+    priced = [row for row in rows if row.get("usage_by_model")]
+    if not priced:
+        return None
+    merged: dict[str, dict[str, Any]] = {}
+    for row in priced:
+        merged = pricing.merge_usage_by_model(merged, row["usage_by_model"])
+    total = pricing.total_cost(merged)
+    return {
+        "total_usd": total.usd,
+        "per_run_usd": _cost_spread(priced),
+        "by_model": merged,
+        "unpriced_models": list(total.unpriced),
+        "by": {
+            field: {
+                str(value): _cost_spread([row for row in priced if row.get(field) == value])
+                for value in dict.fromkeys(row.get(field) for row in priced)
+            }
+            for field in by
+        },
+    }
+
+
 def _lookup_counts(rows: Sequence[Row]) -> dict[str, Any]:
     by_tool: Counter[str] = Counter()
     for row in rows:
@@ -302,4 +346,5 @@ def summarize(rows: Sequence[Row]) -> dict[str, Any]:
         ],
         "lookups": lookup_summary(rows),
         "usage": usage_summary(rows),
+        "cost": cost_summary(rows, by=("status", "discovery_rounds", "category")),
     }
