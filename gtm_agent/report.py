@@ -14,6 +14,7 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from . import pricing
 from .batch import BatchResult, rank_results
 
 _RULE = "─" * 72
@@ -51,6 +52,41 @@ def format_usage(usage: Mapping[str, Any] | None) -> str:
     return f"{line} ({cached:,} read from cache)" if cached else line
 
 
+def format_cost(
+    usage_by_model: Mapping[str, Mapping[str, Any]] | None, *, leads: int = 0, not_counted: int = 0
+) -> str:
+    """One line on what the model calls cost, or an empty string when none were recorded.
+
+    The figure is an estimate at list prices (:mod:`gtm_agent.pricing`). ``leads`` adds the
+    average for each lead of a batch, and ``not_counted`` says how many runs failed and so
+    left no usage behind.
+    """
+    cost = pricing.total_cost(usage_by_model)
+    if not cost.known and not cost.unpriced:
+        return ""
+    if not cost.known:
+        return f"not estimated: no list price on file for {', '.join(cost.unpriced)}"
+    line = f"about {pricing.format_usd(cost.usd)} at list prices"
+    if leads:
+        line += f", {pricing.format_usd(cost.usd / leads)} a lead"
+    if len(cost.by_model) == 1:
+        line += f" ({next(iter(cost.by_model))})"
+    else:
+        shares = (f"{model} {pricing.format_usd(usd)}" for model, usd in cost.by_model.items())
+        line += f" ({', '.join(shares)})"
+    if cost.unpriced:
+        line += f"; not counting {', '.join(cost.unpriced)} (no price on file)"
+    if not_counted:
+        line += f"; {not_counted} failed run(s) not counted"
+    return line
+
+
+def _lead_cost(state: Mapping[str, Any]) -> str:
+    """What one lead of a batch cost, for a table cell."""
+    cost = pricing.total_cost(state.get("usage_by_model"))
+    return pricing.format_usd(cost.usd) if cost.known else "-"
+
+
 def summarize(state: Mapping[str, Any]) -> str:
     """One line on where a run ended up: verdict, scores, priority, and whether it needs review."""
     qualification = state.get("qualification") or {}
@@ -74,6 +110,19 @@ def _sum_usage(results: Iterable[BatchResult]) -> dict[str, int]:
         for key, value in ((result.state or {}).get("usage") or {}).items():
             totals[key] = totals.get(key, 0) + int(value or 0)
     return totals
+
+
+def _sum_usage_by_model(results: Iterable[BatchResult]) -> dict[str, dict[str, Any]]:
+    totals: dict[str, dict[str, Any]] = {}
+    for result in results:
+        totals = pricing.merge_usage_by_model(totals, (result.state or {}).get("usage_by_model"))
+    return totals
+
+
+def _batch_cost(ranked: list[BatchResult]) -> str:
+    """The cost line of a batch: the total, and the average over the leads that finished."""
+    finished = sum(1 for result in ranked if result.ok)
+    return format_cost(_sum_usage_by_model(ranked), leads=finished, not_counted=len(ranked) - finished)
 
 
 def _batch_headline(results: list[BatchResult]) -> str:
@@ -169,6 +218,9 @@ def render_text(state: Mapping[str, Any]) -> str:
     usage = format_usage(state.get("usage"))
     if usage:
         out += ["", f"  Usage: {usage}"]
+    cost = format_cost(state.get("usage_by_model"))
+    if cost:
+        out.append(f"  Cost : {cost}")
 
     return _CONTROL.sub("", "\n".join(out)) + "\n"
 
@@ -195,12 +247,23 @@ def render_batch_text(results: Iterable[BatchResult]) -> str:
                     str(qual.get("intent_score", "?")),
                     str(rec.get("priority") or "-"),
                     "YES" if (state.get("review") or {}).get("required") else "",
+                    _lead_cost(state),
                     _shorten(rec.get("next_best_action") or "-", _ACTION_WIDTH),
                 )
             )
-        header = ("#", "Company", "Status", "Fit", "Intent", "Priority", "Review", "Next best action")
+        header = (
+            "#",
+            "Company",
+            "Status",
+            "Fit",
+            "Intent",
+            "Priority",
+            "Review",
+            "Cost",
+            "Next best action",
+        )
         widths = [max(len(header[col]), *(len(row[col]) for row in rows)) for col in range(len(header))]
-        numeric = {0, 3, 4}
+        numeric = {0, 3, 4, 7}
 
         def _line(cells: tuple[str, ...]) -> str:
             padded = [
@@ -219,6 +282,9 @@ def render_batch_text(results: Iterable[BatchResult]) -> str:
     usage = format_usage(_sum_usage(ranked))
     if usage:
         out += ["", f"Usage: {usage}"]
+    cost = _batch_cost(ranked)
+    if cost:
+        out.append(f"Cost : {cost}")
     return _CONTROL.sub("", "\n".join(out)) + "\n"
 
 
@@ -324,6 +390,9 @@ def render_markdown(state: Mapping[str, Any]) -> str:
     usage = format_usage(state.get("usage"))
     if usage:
         out += ["", f"Usage: {usage}"]
+    cost = format_cost(state.get("usage_by_model"))
+    if cost:
+        out += ["", f"Cost: {_md(cost)}"]
 
     return _CONTROL.sub("", "\n".join(out)) + "\n"
 
@@ -338,8 +407,8 @@ def render_batch_markdown(results: Iterable[BatchResult]) -> str:
     if succeeded:
         out += [
             "",
-            "| # | Company | Status | Fit | Intent | Priority | Review | Next best action |",
-            "|--:|---------|--------|----:|-------:|----------|--------|------------------|",
+            "| # | Company | Status | Fit | Intent | Priority | Review | Cost | Next best action |",
+            "|--:|---------|--------|----:|-------:|----------|--------|-----:|------------------|",
         ]
         for rank, result in enumerate(succeeded, start=1):
             state = result.state or {}
@@ -353,6 +422,7 @@ def render_batch_markdown(results: Iterable[BatchResult]) -> str:
                 _md(qual.get("intent_score", "?")),
                 _md(rec.get("priority") or "-"),
                 "**yes**" if (state.get("review") or {}).get("required") else "",
+                _lead_cost(state),
                 _md(rec.get("next_best_action") or "-"),
             ]
             out.append("| " + " | ".join(cells) + " |")
@@ -363,22 +433,33 @@ def render_batch_markdown(results: Iterable[BatchResult]) -> str:
     usage = format_usage(_sum_usage(ranked))
     if usage:
         out += ["", f"Usage: {usage}"]
+    cost = _batch_cost(ranked)
+    if cost:
+        out += ["", f"Cost: {_md(cost)}"]
     return _CONTROL.sub("", "\n".join(out)) + "\n"
 
 
 # ── JSON ─────────────────────────────────────────────────────────────────────────────────────
+def _cost_or_none(state: Mapping[str, Any] | None) -> float | None:
+    cost = pricing.total_cost((state or {}).get("usage_by_model"))
+    return cost.usd if cost.known else None
+
+
 def _dumps(payload: Any) -> str:
     return json.dumps(payload, ensure_ascii=False, indent=2, default=str) + "\n"
 
 
 def render_json(state: Mapping[str, Any]) -> str:
-    """The final state of one run, as JSON."""
-    return _dumps(dict(state))
+    """The final state of one run, as JSON, with the ``cost`` estimated from its ``usage_by_model``."""
+    return _dumps({**state, "cost": pricing.total_cost(state.get("usage_by_model")).as_dict()})
 
 
 def render_batch_json(results: Iterable[BatchResult]) -> str:
     """Batch results as JSON, in ranked order."""
     ranked = rank_results(results)
+    by_model = _sum_usage_by_model(ranked)
+    finished = sum(1 for result in ranked if result.ok)
+    cost = pricing.total_cost(by_model)
     return _dumps(
         {
             "summary": {
@@ -391,6 +472,12 @@ def render_batch_json(results: Iterable[BatchResult]) -> str:
                     if result.ok and ((result.state or {}).get("review") or {}).get("required")
                 ),
                 "usage": _sum_usage(ranked),
+                "usage_by_model": by_model,
+                # Over the runs that finished: a failed run leaves no usage behind.
+                "cost": {
+                    **cost.as_dict(),
+                    "per_lead_usd": round(cost.usd / finished, 6) if finished and cost.known else None,
+                },
             },
             "results": [
                 {
@@ -401,6 +488,7 @@ def render_batch_json(results: Iterable[BatchResult]) -> str:
                     "error": result.error,
                     "thread_id": result.thread_id,
                     "lead": result.lead,
+                    "cost_usd": _cost_or_none(result.state),
                     "state": result.state,
                 }
                 for rank, result in enumerate(ranked, start=1)
