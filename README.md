@@ -38,6 +38,10 @@ python main.py --company "Lumen Dental Group" --data examples/accounts.json --as
 Any company name works. An account the data provider has no record of runs on a thin
 placeholder record, so the verdict reflects the missing data instead of a guess.
 
+`pip` installs the newest versions the requirements allow. For the exact versions the tests
+and the published evals ran on, install from the lockfile with [uv](https://docs.astral.sh/uv/):
+`uv sync --locked --all-extras`, then `uv run python main.py`.
+
 ## Command line
 
 `python main.py` and the installed `gtm-agent` command are the same program.
@@ -431,16 +435,18 @@ is not covered.
 ## Tests
 
 ```bash
-pip install -e ".[dev]"
-pytest                                   # offline: no credentials, no network
-ruff check . && ruff format --check .
+uv sync --locked --all-extras            # the versions in uv.lock (or: pip install -e ".[dev,tracing]")
+uv run pytest                            # offline: no credentials, no network
+uv run ruff check . && uv run ruff format --check .
 ```
 
 The suite runs the real graph with a scripted model, and the model client against a scripted
 Anthropic client. No test calls the API; a fixture turns any attempt to build a real client into
-an error. [.github/workflows/ci.yml](.github/workflows/ci.yml) runs the same three commands on
-Python 3.10 and 3.12. The evals in [evals/](evals/README.md) are separate: they call the live
-model and are run by hand.
+an error. [.github/workflows/ci.yml](.github/workflows/ci.yml) runs the same commands on
+Python 3.10 and 3.12, on the versions in [uv.lock](uv.lock), and fails if the lockfile no longer
+matches [pyproject.toml](pyproject.toml). After changing a dependency, run `uv lock` and commit
+the result. The evals in [evals/](evals/README.md) are separate: they call the live model and
+are run by hand.
 
 ## Model and SDK notes
 
