@@ -495,3 +495,7 @@ model and are run by hand.
 5. Check the scores against leads whose outcome you already know before you rely on them. The
    48 labeled leads in [evals/](evals/README.md) are made up and written for the default ICP;
    the harness runs on a file of your own with `--cases`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

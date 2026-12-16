@@ -1,11 +1,14 @@
 [build-system]
-requires = ["setuptools>=68"]
+# 77 is the first release that reads the SPDX `license` expression below.
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "gtm-agent"
 description = "A LangGraph + Claude go-to-market agent: research, qualify, discover, recommend."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dynamic = ["version"]
 dependencies = [
