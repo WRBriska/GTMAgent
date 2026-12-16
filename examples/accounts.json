@@ -46,7 +46,19 @@
         "last_activity": "None recorded",
         "notes": "No conversation yet."
       },
-      "transcripts": []
+      "transcripts": [],
+      "crm_history": [
+        {
+          "date": "2026-09-03",
+          "type": "email",
+          "summary": "The CFO replied to a nurture e-mail: consolidating the books of the acquired practices is a board priority for the first half of next year. She asked to be contacted in January."
+        },
+        {
+          "date": "2026-06-18",
+          "type": "note",
+          "summary": "Content download by an accounting manager. No reply to the follow-up."
+        }
+      ]
     }
   ]
 }

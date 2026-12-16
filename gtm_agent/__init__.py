@@ -28,13 +28,14 @@ from .errors import GTMAgentError
 from .graph import build_graph, resume_gtm_agent, run_gtm_agent
 from .llm import ClaudeLLM, LLMResult, StructuredLLM
 from .state import GTMState
-from .tools import AccountDataProvider, MockProvider
+from .tools import AccountDataProvider, CRMHistoryProvider, MockProvider
 
 __version__ = "0.2.0"
 
 __all__ = [
     "AccountDataProvider",
     "BatchResult",
+    "CRMHistoryProvider",
     "ClaudeLLM",
     "GTMAgentError",
     "GTMState",
