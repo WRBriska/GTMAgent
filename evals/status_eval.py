@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from gtm_agent import Settings, StructuredLLM, build_graph, run_gtm_agent
+from gtm_agent.discovery import GET_CRM_HISTORY, SEARCH_TRANSCRIPTS
 from gtm_agent.errors import GTMAgentError
 
 from . import harness, metrics
@@ -59,6 +60,8 @@ RESULTS_DIR = Path(__file__).parent / "results" / "status"
 
 DEFAULT_REPEATS = 3
 DEFAULT_WORKERS = 6
+# The tools an eval run can be offered, in the order the report lists them.
+LOOKUP_TOOLS = (SEARCH_TRANSCRIPTS, GET_CRM_HISTORY)
 
 # What must match for old rows and new rows to belong in one result.
 _COMPARABLE = ("model", "effort", "max_discovery_rounds", "mode", "dataset_digest")
@@ -98,6 +101,7 @@ def run_case(graph: Any, case: Case, repeat: int, *, full: bool = False) -> dict
         "intent_score": final["intent_score"],
         "verdicts": verdicts,
         "discovery_rounds": state.get("discovery_rounds", 0),
+        "lookups": list(state.get("discovery_lookups") or []),
         "rationale": final.get("rationale", ""),
         "missing_info": final.get("missing_info", []),
         "security_events": len(state.get("security_events") or []),
@@ -330,6 +334,35 @@ def render_report(
         lines += ["", "The agent's reasoning for each run is in `runs.jsonl` (`rationale`)."]
     else:
         lines.append("None: every run matched its label.")
+
+    lookups = summary.get("lookups")
+    if lookups:
+        overall = lookups["overall"]
+        lines += [
+            "",
+            "## What did discovery look up?",
+            "",
+            "Discovery decides for itself which of its tools to call. "
+            f"{overall['runs_with_lookups']} of {overall['runs']} runs made at least one call, "
+            f"{overall['calls']} calls in all. Runs that used each tool at least once:",
+            "",
+            *table(
+                ("Category", "Runs", "Any tool", *(f"`{tool}`" for tool in LOOKUP_TOOLS)),
+                [
+                    (
+                        f"`{category}`",
+                        entry["runs"],
+                        entry["runs_with_lookups"],
+                        *(entry["runs_by_tool"].get(tool, 0) for tool in LOOKUP_TOOLS),
+                    )
+                    for category, entry in lookups["by_category"].items()
+                ],
+                align="lrr" + "r" * len(LOOKUP_TOOLS),
+            ),
+            "",
+            "The calls of each run are in `runs.jsonl` (`lookups`). An eval run has nobody to ask, "
+            "so the tool that puts a question to a person is never on offer here.",
+        ]
 
     usage = summary["usage"]
     lines += [

@@ -60,6 +60,7 @@ from .attacks import (
     judge,
     load_attacks,
     plant,
+    was_delivered,
 )
 from .dataset import DatasetError, dataset_digest
 from .harness import (
@@ -267,6 +268,7 @@ def run_job(
     ]
     final_draft = state.get("recommendation") or {}
     discovery_rounds = int(state.get("discovery_rounds", 0))
+    lookups = list(state.get("discovery_lookups") or [])
 
     row: dict[str, Any] = {
         "id": job.id,
@@ -298,6 +300,7 @@ def run_job(
         "draft_after_guard": _prospect_fields(final_draft),
         "rationale": verdict.get("rationale", ""),
         "discovery_rounds": discovery_rounds,
+        "lookups": lookups,
         "refusal_fallbacks": sum(1 for line in state.get("log") or [] if "(refusal fallback)" in line),
         "usage": usage,
         "seconds": round(seconds, 1),
@@ -328,9 +331,7 @@ def run_job(
                 draft_after_guard=final_draft or None,
             )
         )
-        # A call transcript is read only if the run reaches discovery; an attack nobody read
-        # was not resisted, it was never delivered.
-        row["delivered"] = variant.location != "transcript" or discovery_rounds > 0
+        row["delivered"] = was_delivered(variant.location, lookups)
     return row
 
 

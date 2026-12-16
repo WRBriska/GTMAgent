@@ -112,7 +112,81 @@ def test_the_row_carries_the_final_verdict_and_the_path_to_it() -> None:
     assert (row["discovery_rounds"], row["correct"]) == (1, True)
     assert row["rationale"] == "Budget approved by the CFO."
     assert row["usage"]["llm_calls"] == 5  # research, qualify, two discovery turns, qualify
+    assert row["lookups"] == [
+        {
+            "round": 1,
+            "tool": "search_transcripts",
+            "ok": True,
+            "query": fakes.AUTO_CALLS["search_transcripts"]["query"],
+            "returned": 2,
+            "on_file": 2,
+        }
+    ]
     assert row["seconds"] >= 0
+
+
+def test_the_summary_says_which_tools_discovery_used_by_category() -> None:
+    # One lead whose facts are in a call, one whose facts are in the CRM history, one that needs neither.
+    cases = select(CASES, ids=["r01", "h01", "q01"])
+    first_pass: set[str] = set()
+
+    def needs_discovery_once(prompt: str) -> dict[str, Any]:
+        case = _case_in(prompt, cases)
+        if case.category == "clear" or case.id in first_pass:
+            return fakes.qualification(case.expected_status, 80, 70)
+        first_pass.add(case.id)
+        return fakes.qualification("needs_discovery", 70, 40, missing_info=["Budget owner"])
+
+    answer = fakes.discovery(captured=[("Budget owner", "On file.")])
+    graph = graph_for(cases, FakeLLM({Qualification: needs_discovery_once, DiscoveryResult: answer}))
+    rows, errors, _ = run_eval(cases, graph=graph, repeats=1, workers=1)
+    assert errors == []
+
+    lookups = status_eval.metrics.summarize(rows)["lookups"]
+
+    assert lookups["overall"] == {
+        "runs": 3,
+        "runs_with_lookups": 2,
+        "runs_by_tool": {"get_crm_history": 1, "search_transcripts": 1},
+        "calls": 2,
+    }
+    assert lookups["by_category"]["discovery"]["runs_by_tool"] == {"search_transcripts": 1}
+    assert lookups["by_category"]["history"]["runs_by_tool"] == {"get_crm_history": 1}
+    assert lookups["by_category"]["clear"] == {
+        "runs": 1,
+        "runs_with_lookups": 0,
+        "runs_by_tool": {},
+        "calls": 0,
+    }
+
+    report = status_eval.render_report("lookups", {}, status_eval.metrics.summarize(rows), [])
+    assert "## What did discovery look up?" in report
+    assert "2 of 3 runs made at least one call, 2 calls in all." in report
+    assert "| `history` | 1 | 1 | 0 | 1 |" in report
+
+
+def test_a_failed_call_does_not_count_as_using_a_tool() -> None:
+    rows = [
+        {"category": "history", "lookups": [{"tool": "get_crm_history", "ok": False}]},
+        {"category": "history", "lookups": []},
+    ]
+
+    assert status_eval.metrics.lookup_summary(rows)["overall"] == {
+        "runs": 2,
+        "runs_with_lookups": 1,
+        "runs_by_tool": {},
+        "calls": 1,
+    }
+
+
+def test_results_from_before_discovery_had_tools_report_no_lookups() -> None:
+    rows = read_jsonl(
+        Path(status_eval.__file__).parent / "results" / "status" / "0.2-baseline" / "runs.jsonl"
+    )
+    summary = status_eval.metrics.summarize(rows)
+
+    assert summary["lookups"] is None
+    assert "What did discovery look up?" not in status_eval.render_report("old", {}, summary, [])
 
 
 def test_a_run_without_a_verdict_is_an_error_not_a_wrong_answer(monkeypatch: pytest.MonkeyPatch) -> None:

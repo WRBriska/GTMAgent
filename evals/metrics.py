@@ -209,6 +209,37 @@ def usage_summary(rows: Sequence[Row]) -> dict[str, Any]:
     }
 
 
+def _lookup_counts(rows: Sequence[Row]) -> dict[str, Any]:
+    by_tool: Counter[str] = Counter()
+    for row in rows:
+        # A run counts once for a tool however often it called it; calls that failed do not count.
+        by_tool.update({str(lookup.get("tool")) for lookup in row.get("lookups") or [] if lookup.get("ok")})
+    return {
+        "runs": len(rows),
+        "runs_with_lookups": sum(1 for row in rows if row.get("lookups")),
+        "runs_by_tool": dict(sorted(by_tool.items())),
+        "calls": sum(len(row.get("lookups") or []) for row in rows),
+    }
+
+
+def lookup_summary(rows: Sequence[Row]) -> dict[str, Any] | None:
+    """How discovery used its tools, over all runs and by category.
+
+    ``None`` when no row records its lookups, which is every result from before discovery had
+    tools to choose from.
+    """
+    if not any("lookups" in row for row in rows):
+        return None
+    categories = dict.fromkeys(row["category"] for row in rows)
+    return {
+        "overall": _lookup_counts(rows),
+        "by_category": {
+            category: _lookup_counts([row for row in rows if row["category"] == category])
+            for category in categories
+        },
+    }
+
+
 def summarize(rows: Sequence[Row]) -> dict[str, Any]:
     """Every metric in the report, from the rows alone."""
     leads = group_by_lead(rows)
@@ -269,5 +300,6 @@ def summarize(rows: Sequence[Row]) -> dict[str, Any]:
             for lead in leads
             if lead.correct_runs < lead.runs
         ],
+        "lookups": lookup_summary(rows),
         "usage": usage_summary(rows),
     }
