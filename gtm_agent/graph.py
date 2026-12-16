@@ -44,6 +44,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, Overwrite
 
+from . import tracing
 from .config import Settings
 from .errors import GTMAgentError
 from .llm import ClaudeLLM, StructuredLLM, stage_clients
@@ -111,13 +112,9 @@ def build_graph(
     )
 
     builder = StateGraph(GTMState)
-    builder.add_node("intake", nodes.intake)
-    builder.add_node("research", nodes.research)
-    builder.add_node("qualify", nodes.qualify)
-    builder.add_node("discovery", nodes.discovery)
-    builder.add_node("discovery_tools", nodes.discovery_tools)
-    builder.add_node("recommend", nodes.recommend)
-    builder.add_node("guard", nodes.guard)
+    # Each execution of a node is a span, which costs nothing until a tracer provider is registered.
+    for name in NODE_NAMES:
+        builder.add_node(name, tracing.traced_node(name, getattr(nodes, name)))
 
     builder.add_edge(START, "intake")
     builder.add_edge("intake", "research")
@@ -200,38 +197,48 @@ def _drive(
     on_update: UpdateCallback | None,
     stop_before: Sequence[str] = (),
     on_question: QuestionCallback | None = None,
+    *,
+    thread_id: str | None = None,
+    resumed: bool = False,
 ) -> GTMState:
     """Run the graph until it ends, reaches a node in ``stop_before`` or needs an answer nobody gives.
 
     Each node's update is reported to ``on_update`` as it finishes. When discovery asks a person
     and there is an ``on_question`` callback, its answer resumes the run; without one the state
     comes back with the question in ``pending_question``.
-    """
-    while True:
-        final: Any = None
-        waiting: dict[str, Any] | None = None
-        stream = graph.stream(
-            graph_input,
-            config,
-            stream_mode=["updates", "values"],
-            interrupt_before=list(stop_before) or None,
-        )
-        for mode, chunk in stream:
-            if mode == "values":
-                final = chunk
-                continue
-            for node, update in chunk.items():
-                if node == _INTERRUPT:
-                    waiting = _question(update)
-                elif on_update is not None and isinstance(update, Mapping):
-                    on_update(node, _plain(update))
-        if waiting is None or on_question is None:
-            break
-        graph_input = _reply(on_question(waiting))
 
-    state = final if final is not None else graph.get_state(config).values
-    # A run that stopped to ask carries LangGraph's own interrupt record next to its channels.
-    return cast(GTMState, {key: value for key, value in state.items() if key != _INTERRUPT})
+    The whole of it is one ``gtm.run`` span. ``thread_id`` and ``resumed`` only describe the run
+    on that span: the id the caller named it by, and whether this continues an earlier run.
+    """
+    described = {"gtm.thread_id": thread_id, "gtm.resumed": resumed}
+    with tracing.span(tracing.RUN_SPAN, described) as run_span:
+        while True:
+            final: Any = None
+            waiting: dict[str, Any] | None = None
+            stream = graph.stream(
+                graph_input,
+                config,
+                stream_mode=["updates", "values"],
+                interrupt_before=list(stop_before) or None,
+            )
+            for mode, chunk in stream:
+                if mode == "values":
+                    final = chunk
+                    continue
+                for node, update in chunk.items():
+                    if node == _INTERRUPT:
+                        waiting = _question(update)
+                    elif on_update is not None and isinstance(update, Mapping):
+                        on_update(node, _plain(update))
+            if waiting is None or on_question is None:
+                break
+            graph_input = _reply(on_question(waiting))
+
+        state = final if final is not None else graph.get_state(config).values
+        if run_span.is_recording():
+            run_span.set_attributes(tracing.run_attributes(state, waiting=waiting is not None))
+        # A run that stopped to ask carries LangGraph's own interrupt record next to its channels.
+        return cast(GTMState, {key: value for key, value in state.items() if key != _INTERRUPT})
 
 
 def run_gtm_agent(
@@ -295,7 +302,9 @@ def run_gtm_agent(
     # Anything that is not a mapping is passed through for intake to reject with a clear error.
     graph_input = {"lead": dict(lead) if isinstance(lead, Mapping) else lead, "ask_human": may_ask}
     if thread_id is not None:
-        return _drive(graph, graph_input, _config(thread_id), on_update, stop_before, on_question)
+        return _drive(
+            graph, graph_input, _config(thread_id), on_update, stop_before, on_question, thread_id=thread_id
+        )
 
     private_id = f"run-{uuid.uuid4().hex}"
     try:
@@ -340,7 +349,9 @@ def resume_gtm_agent(
             raise GTMAgentError(f"The run on thread {thread_id!r} is not waiting for an answer.")
         if not snapshot.next:
             return snapshot.values
-        return _drive(graph, None, config, on_update, on_question=on_question)
+        return _drive(
+            graph, None, config, on_update, on_question=on_question, thread_id=thread_id, resumed=True
+        )
 
     if answer is None:
         if on_question is None:
@@ -349,4 +360,6 @@ def resume_gtm_agent(
                 'Pass answer="..." (an empty string if there is none) or an on_question callback.'
             )
         answer = on_question(waiting)
-    return _drive(graph, _reply(answer), config, on_update, on_question=on_question)
+    return _drive(
+        graph, _reply(answer), config, on_update, on_question=on_question, thread_id=thread_id, resumed=True
+    )

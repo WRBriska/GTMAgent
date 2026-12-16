@@ -13,14 +13,24 @@ dependencies = [
     # on 1.x only, so the cap stays until 2.x has had the same check.
     "anthropic>=1.4,<2",
     "langgraph>=1.2",
+    # The API package only: spans are no-ops until a tracer provider is registered. The SDK
+    # that exports them is in the `tracing` extra.
+    "opentelemetry-api>=1.20,<2",
     "pydantic>=2.7",
     "python-dotenv>=1.0",
 ]
 
 [project.optional-dependencies]
+# What gtm_agent.setup_tracing() needs to export spans.
+tracing = [
+    "opentelemetry-sdk>=1.20,<2",
+    "opentelemetry-exporter-otlp-proto-http>=1.20,<2",
+]
 dev = [
     "pytest>=8",
     "ruff>=0.6",
+    # The tests read spans back from the SDK's in-memory exporter.
+    "opentelemetry-sdk>=1.20,<2",
 ]
 
 [project.scripts]

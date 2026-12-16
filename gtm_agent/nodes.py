@@ -29,7 +29,7 @@ from langgraph.types import Overwrite, interrupt
 from pydantic import BaseModel
 
 from . import discovery as lookups
-from . import pricing, prompts, security
+from . import pricing, prompts, security, tracing
 from .config import Settings
 from .errors import LeadValidationError, LLMRefusalError
 from .llm import LLMResult, LLMTurn, StructuredLLM, ToolSpec, tool_calls_in, validate_output
@@ -487,13 +487,15 @@ class GTMNodes:
         records: list[dict[str, Any]] = []
         exchanges: list[dict[str, Any]] = []
         for call in calls:
-            if call is ask:
-                outcome = lookups.asked(call, reply)
-            elif call.name == lookups.ASK_HUMAN and lookups.ASK_HUMAN in offered:
-                # With one question asked in this turn, the run has one fewer left for the others.
-                outcome = lookups.unasked(call, left - (1 if ask is not None else 0))
-            else:
-                outcome = lookups.run_tool(self.toolkit, ident, call, offered)
+            with tracing.tool_span(call.name) as tool_span:
+                if call is ask:
+                    outcome = lookups.asked(call, reply)
+                elif call.name == lookups.ASK_HUMAN and lookups.ASK_HUMAN in offered:
+                    # With one question asked in this turn, the run has one fewer left for the others.
+                    outcome = lookups.unasked(call, left - (1 if ask is not None else 0))
+                else:
+                    outcome = lookups.run_tool(self.toolkit, ident, call, offered)
+                tool_span.set_attributes(tracing.lookup_attributes(outcome.lookup))
             if outcome.result is not None:
                 notes.tool(outcome.result)
             notes.log.append(f"Discovery {outcome.log}")

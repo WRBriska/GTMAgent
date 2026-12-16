@@ -31,6 +31,7 @@ from .graph import build_graph, resume_gtm_agent, run_gtm_agent
 from .llm import ClaudeLLM, LLMResult, LLMTurn, StructuredLLM, ToolCall, ToolSpec
 from .state import GTMState
 from .tools import AccountDataProvider, CRMHistoryProvider, MockProvider
+from .tracing import setup_tracing
 
 __version__ = "0.2.0"
 
@@ -55,4 +56,5 @@ __all__ = [
     "resume_gtm_agent",
     "run_batch",
     "run_gtm_agent",
+    "setup_tracing",
 ]
