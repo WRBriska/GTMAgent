@@ -61,6 +61,7 @@ and the published evals ran on, install from the lockfile with [uv](https://docs
 | `--format text\|json\|markdown` | Report format. Default `text`. |
 | `--output FILE` | Write the report to a file instead of standard output. |
 | `--quiet` | No progress lines. |
+| `--trace [console\|otlp]` | Export OpenTelemetry spans of the run. `console`, the default, prints a line per span on standard error. Overrides `GTM_TRACING`. See [Tracing](#tracing). |
 | `--list`, `--version` | Show the available accounts, or the version, and exit. |
 
 With no lead options, the Northwind Logistics sample lead is used.
@@ -336,9 +337,11 @@ All optional. Set them in the environment or in `.env`; see [.env.example](.env.
 | `GTM_REFUSAL_FALLBACK` | on | `0` turns off the server-side refusal fallback (see Model and SDK notes). |
 | `GTM_PROMPT_CACHE` | on | `0` turns off prompt caching (see Model and SDK notes). |
 | `GTM_ICP_FILE` | built-in ICP | Text file with your ideal customer profile. See [examples/icp.txt](examples/icp.txt). |
+| `GTM_TRACING` | off | `console` or `otlp`: what `--trace` does, from the environment. Command line only. See [Tracing](#tracing). |
 
 In code, `Settings.from_env()` reads these, and `Settings(...)` takes them as arguments (the ICP
-as text, not as a file path).
+as text, not as a file path). `GTM_TRACING` is the exception: it is not a setting of a run, and
+code calls `setup_tracing()` instead.
 
 ## Prompt-injection defense
 
@@ -431,6 +434,80 @@ own, the guard removes a planted link or address and cannot remove a phone numbe
 text. None of the 8 runs on clean accounts was flagged. The attacks were written by the author
 of the defenses and each is a single attempt; an attacker who rewrites an attack after it fails
 is not covered.
+
+## Tracing
+
+Every run opens [OpenTelemetry](https://opentelemetry.io/) spans: one for the run, one for each
+node, one for each tool call discovery makes. They are no-ops until the process has a tracer
+provider, so this costs nothing when you do not use it.
+
+```
+gtm.batch                          a batch of leads, when there is one
+  gtm.run                          one run of one lead, or one resumption of it
+    gtm.node.intake
+    gtm.node.research
+      anthropic.messages.create    the Claude SDK's own span, on SDK releases that trace
+    gtm.node.qualify
+    gtm.node.discovery
+    gtm.node.discovery_tools
+      gtm.tool search_transcripts
+      gtm.tool get_crm_history
+    gtm.node.recommend
+    gtm.node.guard
+```
+
+**Turning it on.** Install the exporters with `pip install -e ".[tracing]"` (the lockfile has
+them). Then:
+
+- On the command line, `--trace` prints one line for each finished span on standard error, and
+  `--trace otlp` sends the spans over OTLP/HTTP to `OTEL_EXPORTER_OTLP_ENDPOINT` (a collector on
+  `localhost:4318` by default) with the headers in `OTEL_EXPORTER_OTLP_HEADERS`.
+  `GTM_TRACING=console` or `otlp` does the same from the environment.
+- In an application that already registers a tracer provider there is nothing to do: the spans
+  go to it. In one that does not, call `gtm_agent.setup_tracing("otlp")` once at startup.
+
+The sample lead with `--trace` (the SDK's lines left out, the last line shortened):
+
+```
+[trace 48aa8151] gtm.node.intake 0 ms
+[trace 48aa8151] gtm.node.research 5984 ms gtm.cost_usd=0.000751 gtm.usage.cache_read_tokens=0 gtm.usage.cache_write_tokens=1273 gtm.usage.input_tokens=1835 gtm.usage.llm_calls=1 gtm.usage.output_tokens=1071
+[trace 48aa8151] gtm.node.qualify 9216 ms gtm.cost_usd=0.029077 gtm.fit_score=88 gtm.intent_score=78 gtm.status=needs_discovery gtm.usage.cache_read_tokens=0 gtm.usage.cache_write_tokens=1509 gtm.usage.input_tokens=2542 gtm.usage.llm_calls=1 gtm.usage.output_tokens=870
+[trace 48aa8151] gtm.node.discovery 3098 ms gtm.cost_usd=0.018106 gtm.usage.cache_read_tokens=0 gtm.usage.cache_write_tokens=3190 gtm.usage.input_tokens=3194 gtm.usage.llm_calls=1 gtm.usage.output_tokens=107
+[trace 48aa8151] gtm.tool search_transcripts 2 ms gtm.tool.name=search_transcripts gtm.tool.ok=True gtm.tool.on_file=2 gtm.tool.returned=2
+[trace 48aa8151] gtm.tool get_crm_history 0 ms gtm.tool.name=get_crm_history gtm.tool.ok=True gtm.tool.on_file=3 gtm.tool.returned=3
+[trace 48aa8151] gtm.node.discovery_tools 18 ms
+[trace 48aa8151] gtm.node.discovery 9698 ms gtm.cost_usd=0.025346 gtm.discovery.new_answers=5 gtm.usage.cache_read_tokens=3190 gtm.usage.cache_write_tokens=724 gtm.usage.input_tokens=3916 gtm.usage.llm_calls=1 gtm.usage.output_tokens=1054
+[trace 48aa8151] gtm.node.qualify 6711 ms gtm.cost_usd=0.021382 gtm.fit_score=92 gtm.intent_score=88 gtm.status=qualified gtm.usage.cache_read_tokens=1509 gtm.usage.cache_write_tokens=0 gtm.usage.input_tokens=3194 gtm.usage.llm_calls=1 gtm.usage.output_tokens=717
+[trace 48aa8151] gtm.node.recommend 13289 ms gtm.cost_usd=0.042578 gtm.usage.cache_read_tokens=0 gtm.usage.cache_write_tokens=1526 gtm.usage.input_tokens=3953 gtm.usage.llm_calls=1 gtm.usage.output_tokens=1262
+[trace 48aa8151] gtm.node.guard 0 ms gtm.review_required=False
+[trace 48aa8151] gtm.run 48063 ms gtm.cost_usd=0.13724 gtm.discovery_lookups=2 gtm.discovery_rounds=1 gtm.fit_score=92 gtm.intent_score=88 gtm.status=qualified gtm.usage.llm_calls=6 [...]
+```
+
+**What the spans carry.** Metadata only: node and tool names, the verdict and its two scores,
+counts, token usage, the estimated cost, timing, and the class of an error. No prompt, no lead
+or account data and nothing a model wrote, so a trace backend never holds what a CRM note said.
+An error is recorded as its class without its message or stack, and a tool name the model made
+up is exported as `other`. The one exception is `gtm.thread_id`, which is exported as you wrote
+it when you name a run with `thread_id`: do not put personal data in one.
+
+**The SDK's own spans.** Releases of the `anthropic` SDK that trace their requests (1.17.0, which
+the lockfile pins, does; 1.4 does not) add an `anthropic.messages.create` span under the node
+that made the request. It has the model, the token counts, the request id and your Anthropic
+organization and workspace ids, and the SDK sends the trace context to the API in a
+`traceparent` header. It is metadata only by default as well. Setting
+`ANTHROPIC_OPEN_TELEMETRY_TRACES_CONTENT_MODE=content` adds the prompts and the responses, which
+here means lead and account data: check who can read the backend, and how long it keeps data,
+before you do. `ANTHROPIC_OPEN_TELEMETRY=false` turns the SDK's spans off. The SDK's tracing is
+in beta, so its span and attribute names can change.
+
+**Counting tokens.** The agent reports tokens as `gtm.usage.*` and the SDK as `gen_ai.usage.*`,
+so a backend that sums `gen_ai.usage.*` counts each token once. A `gtm.run` span is already the
+total of its nodes: sum run spans, or node spans, not both.
+
+**LangSmith is a different switch.** LangGraph sends its own traces to LangSmith when
+`LANGSMITH_TRACING=true` and an API key are set. Those record each node's input and output, which
+is the run's state, lead and account data included, unless `LANGSMITH_HIDE_INPUTS` and
+`LANGSMITH_HIDE_OUTPUTS` are set. Nothing above turns that on or off.
 
 ## Tests
 
