@@ -26,7 +26,7 @@ from .batch import BatchResult, load_leads, rank_results, run_batch
 from .config import Settings
 from .errors import GTMAgentError
 from .graph import build_graph, resume_gtm_agent, run_gtm_agent
-from .llm import ClaudeLLM, LLMResult, StructuredLLM
+from .llm import ClaudeLLM, LLMResult, LLMTurn, StructuredLLM, ToolCall, ToolSpec
 from .state import GTMState
 from .tools import AccountDataProvider, CRMHistoryProvider, MockProvider
 
@@ -40,9 +40,12 @@ __all__ = [
     "GTMAgentError",
     "GTMState",
     "LLMResult",
+    "LLMTurn",
     "MockProvider",
     "Settings",
     "StructuredLLM",
+    "ToolCall",
+    "ToolSpec",
     "__version__",
     "build_graph",
     "load_leads",

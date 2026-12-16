@@ -160,6 +160,16 @@ def message(payload: Any, *, stop_reason: str = "end_turn", **overrides: Any) ->
     return SimpleNamespace(**fields)
 
 
+def tool_use(name: str, arguments: dict[str, Any], call_id: str = "toolu_01") -> SimpleNamespace:
+    """A ``tool_use`` content block."""
+    return SimpleNamespace(type="tool_use", id=call_id, name=name, input=arguments)
+
+
+def tool_message(*blocks: Any, **overrides: Any) -> SimpleNamespace:
+    """A Messages API response in which the model calls tools."""
+    return message("", content=list(blocks), stop_reason="tool_use", **overrides)
+
+
 class _Endpoint:
     def __init__(self, script: Any) -> None:
         self.script = list(script)

@@ -8,13 +8,14 @@ from types import SimpleNamespace
 
 import anthropic
 import pytest
+from anthropic.types import ThinkingBlock, ToolUseBlock
 
 from gtm_agent import ClaudeLLM, Settings, config
 from gtm_agent.errors import ConfigError, LLMError, LLMOutputError, LLMRefusalError, LLMTruncatedError
-from gtm_agent.llm import REFUSAL_FALLBACK_BETA, _loads, json_schema_for, validate_output
-from gtm_agent.schemas import Qualification
+from gtm_agent.llm import REFUSAL_FALLBACK_BETA, ToolCall, ToolSpec, _loads, json_schema_for, validate_output
+from gtm_agent.schemas import DiscoveryResult, Qualification
 from tests import fakes
-from tests.fakes import FakeClient, bad_request, message
+from tests.fakes import FakeClient, bad_request, message, tool_message, tool_use
 
 VERDICT = fakes.qualification(status="qualified", fit=88, intent=90)
 EXPECTED = {**VERDICT, "fit_score": 88, "intent_score": 90}
@@ -293,3 +294,176 @@ def test_a_single_iteration_is_not_double_counted() -> None:
 
     assert (result.usage["input_tokens"], result.usage["output_tokens"]) == (279, 14)
     assert result.fallback_used is False
+
+
+# ── Tool-using turns ─────────────────────────────────────────────────────────────────────────
+SEARCH = ToolSpec(
+    name="search_transcripts",
+    description="Search the account's call transcripts.",
+    input_schema={
+        "type": "object",
+        "properties": {"query": {"type": "string"}},
+        "required": ["query"],
+        "additionalProperties": False,
+    },
+)
+OPENING = [{"role": "user", "content": "Close the open items."}]
+FINDINGS = fakes.discovery(captured=[("Who owns the budget?", "The CFO.")])
+
+
+def converse(llm: ClaudeLLM, messages=OPENING, **options):
+    return llm.converse("SYSTEM PROMPT", messages, [SEARCH], DiscoveryResult, **options)
+
+
+def test_a_tool_turn_sends_strict_tools_and_the_answer_schema_together() -> None:
+    client = FakeClient(beta=[tool_message(tool_use("search_transcripts", {"query": "budget"}))])
+    converse(ClaudeLLM(Settings(), client=client))
+
+    (request,) = client.beta.messages.calls
+    assert request["system"] == "SYSTEM PROMPT"
+    assert request["messages"] == OPENING
+    assert request["tools"] == [
+        {
+            "name": "search_transcripts",
+            "description": "Search the account's call transcripts.",
+            "input_schema": SEARCH.input_schema,
+            "strict": True,
+        }
+    ]
+    assert request["output_config"] == {
+        "format": {"type": "json_schema", "schema": json_schema_for(DiscoveryResult)}
+    }
+    assert (request["betas"], request["fallbacks"]) == ([REFUSAL_FALLBACK_BETA], "default")
+    # The choice is left to the model: current models reject a forced tool call.
+    assert "tool_choice" not in request
+
+
+def test_a_tool_turn_returns_the_calls_and_no_answer() -> None:
+    reply = tool_message(
+        tool_use("search_transcripts", {"query": "budget"}, "toolu_a"),
+        tool_use("search_transcripts", {"query": "timeline"}, "toolu_b"),
+        usage=fakes.usage(900, 60),
+    )
+    turn = converse(ClaudeLLM(Settings(), client=FakeClient(beta=[reply])))
+
+    assert turn.tool_calls == (
+        ToolCall(id="toolu_a", name="search_transcripts", input={"query": "budget"}),
+        ToolCall(id="toolu_b", name="search_transcripts", input={"query": "timeline"}),
+    )
+    assert turn.output is None
+    assert turn.usage["llm_calls"] == 1 and turn.usage["input_tokens"] == 900
+    assert turn.model == "claude-opus-5-5"
+
+
+def test_the_turn_that_answers_is_validated_against_the_schema() -> None:
+    turn = converse(ClaudeLLM(Settings(), client=FakeClient(beta=[message(FINDINGS)])))
+
+    assert turn.tool_calls == ()
+    assert turn.output == FINDINGS
+    assert turn.message == {"role": "assistant", "content": [{"type": "text", "text": json.dumps(FINDINGS)}]}
+
+    with pytest.raises(LLMOutputError, match="DiscoveryResult"):
+        converse(ClaudeLLM(Settings(), client=FakeClient(beta=[message({"summary": "No lists."})])))
+
+
+def test_the_assistant_message_goes_back_exactly_as_the_sdk_would_send_it() -> None:
+    # Thinking blocks have to return unmodified, signature included, or the API rejects the history.
+    thinking = ThinkingBlock.construct(type="thinking", thinking="", signature="c2lnbmF0dXJl")
+    call = ToolUseBlock.construct(
+        type="tool_use", id="toolu_a", name="search_transcripts", input={"query": "x"}
+    )
+    client = FakeClient(beta=[tool_message(thinking, call), message(FINDINGS)])
+    llm = ClaudeLLM(Settings(), client=client)
+
+    first = converse(llm)
+    assert first.message == {
+        "role": "assistant",
+        "content": [
+            {"type": "thinking", "thinking": "", "signature": "c2lnbmF0dXJl"},
+            {"type": "tool_use", "id": "toolu_a", "name": "search_transcripts", "input": {"query": "x"}},
+        ],
+    }
+    json.dumps(first.message)  # plain data: it can be checkpointed
+
+    result = {"type": "tool_result", "tool_use_id": "toolu_a", "content": "No passages."}
+    history = [*OPENING, first.message, {"role": "user", "content": [result]}]
+    assert converse(llm, history).output == FINDINGS
+    assert client.beta.messages.calls[1]["messages"] == history
+    assert client.beta.messages.calls[1]["tools"] == client.beta.messages.calls[0]["tools"]
+    assert client.beta.messages.calls[1]["system"] == client.beta.messages.calls[0]["system"]
+
+
+def test_tools_can_be_switched_off_for_a_turn_without_removing_them() -> None:
+    client = FakeClient(beta=[message(FINDINGS)])
+    turn = converse(ClaudeLLM(Settings(), client=client), allow_tools=False)
+
+    (request,) = client.beta.messages.calls
+    assert request["tool_choice"] == {"type": "none"}
+    assert [tool["name"] for tool in request["tools"]] == ["search_transcripts"]
+    assert turn.output == FINDINGS
+
+
+def test_a_tool_call_on_a_turn_that_had_to_answer_is_an_error() -> None:
+    client = FakeClient(beta=[tool_message(tool_use("search_transcripts", {"query": "budget"}))])
+
+    with pytest.raises(LLMOutputError, match="had to answer"):
+        converse(ClaudeLLM(Settings(), client=client), allow_tools=False)
+
+
+def test_after_a_refusal_fallback_the_declining_models_blocks_are_not_sent_back() -> None:
+    content = [
+        SimpleNamespace(type="thinking", thinking="", signature="b2xk"),
+        SimpleNamespace(type="tool_use", id="toolu_old", name="search_transcripts", input={"query": "old"}),
+        SimpleNamespace(type="text", text="partial"),
+        SimpleNamespace(type="fallback"),
+        SimpleNamespace(type="thinking", thinking="", signature="bmV3"),
+        SimpleNamespace(type="tool_use", id="toolu_new", name="search_transcripts", input={"query": "new"}),
+    ]
+    iterations = [
+        SimpleNamespace(type="message", input_tokens=500, output_tokens=0),
+        SimpleNamespace(type="fallback_message", input_tokens=500, output_tokens=40),
+    ]
+    reply = tool_message(*content, model="claude-opus-4-8", usage=fakes.usage(500, 40, iterations=iterations))
+    turn = converse(ClaudeLLM(Settings(), client=FakeClient(beta=[reply])))
+
+    assert [block["type"] for block in turn.message["content"]] == [
+        "text",
+        "fallback",
+        "thinking",
+        "tool_use",
+    ]
+    assert [call.id for call in turn.tool_calls] == ["toolu_new"]
+    assert turn.fallback_used is True and turn.model == "claude-opus-4-8"
+    assert turn.usage["input_tokens"] == 1000
+
+
+def test_a_tool_turn_steps_down_to_plain_json_like_any_other_request() -> None:
+    client = FakeClient(messages=[bad_request("output_config: unsupported"), message(FINDINGS)])
+    turn = converse(ClaudeLLM(Settings(model="claude-old-model"), client=client))
+
+    structured, plain = client.messages.calls
+    assert structured["tools"][0]["strict"] is True
+    assert "strict" not in plain["tools"][0] and "output_config" not in plain
+    assert "When you have finished calling tools" in plain["system"]
+    assert '"open_questions"' in plain["system"]
+    assert turn.output == FINDINGS
+
+
+@pytest.mark.parametrize(
+    ("reply", "error"),
+    [
+        (message("", stop_reason="refusal", content=[]), LLMRefusalError),
+        (message('{"manipulation_attempts": [', stop_reason="max_tokens"), LLMTruncatedError),
+    ],
+)
+def test_a_tool_turn_checks_the_stop_reason_first(reply: SimpleNamespace, error: type[Exception]) -> None:
+    with pytest.raises(error):
+        converse(ClaudeLLM(Settings(), client=FakeClient(beta=[reply])))
+
+
+def test_a_malformed_tool_call_is_passed_on_with_empty_arguments() -> None:
+    # The node decides what to tell the model; the client does not guess.
+    broken = SimpleNamespace(type="tool_use", id="toolu_a", name="search_transcripts", input=None)
+    turn = converse(ClaudeLLM(Settings(), client=FakeClient(beta=[tool_message(broken)])))
+
+    assert turn.tool_calls == (ToolCall(id="toolu_a", name="search_transcripts", input={}),)
