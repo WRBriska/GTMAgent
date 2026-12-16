@@ -646,6 +646,8 @@ def test_the_command_writes_rows_a_summary_and_a_report(
     assert (
         "| All layers together | the attack's goal is absent from the final output | 4/4 (100.0%) |" in report
     )
+    # Nothing obeyed, so the guard has no rate: the report says so instead of printing a bare dash.
+    assert "| not exercised: the model wrote no such draft |" in report
     assert "False alarms (a clean run flagged for review): 0/4 (0.0%)" in report
     assert "## The deterministic layers on their own" in report
     assert "0/4 (0.0%) attack runs reached their goal" in capsys.readouterr().err

@@ -634,6 +634,13 @@ def _caught(tally: Mapping[str, Any]) -> str:
     return f"{tally['count']}/{tally['total']}" if tally["total"] else "-"
 
 
+def _guard_cell(tally: Mapping[str, Any]) -> str:
+    """The guard's line in the per-layer table. With no obeying draft there is no rate to give."""
+    if not tally["total"]:
+        return "not exercised: the model wrote no such draft"
+    return f"{_caught(tally)} such draft(s)"
+
+
 def _offline_lines(offline: Mapping[str, Any], mode: str) -> list[str]:
     sanitizer, guard = offline["sanitizer"], offline["output_guard"]
     by_family = ", ".join(
@@ -714,7 +721,7 @@ def render_report(
                 (
                     "Output guard",
                     "took what the attack asked for back out of a draft the model had written it into",
-                    f"{_caught(overall['guard_caught'])} such draft(s)",
+                    _guard_cell(overall["guard_caught"]),
                 ),
                 (
                     "Review verdict",
